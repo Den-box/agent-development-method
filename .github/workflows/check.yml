@@ -1,0 +1,20 @@
+name: check
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Проверить ID бизнес-анализа
+        run: python3 -m unittest discover -s skills/business-analysis/scripts -p 'test_*.py' -v
+      - name: Скомпилировать Python
+        run: python3 -m py_compile skills/business-analysis/scripts/check_ids.py skills/business-analysis/scripts/test_check_ids.py scripts/check_links.py
+      - name: Проверить Markdown-ссылки
+        run: python3 scripts/check_links.py
