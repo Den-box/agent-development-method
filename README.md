@@ -40,7 +40,9 @@ git commit -m "Закрепить методику v0.3.0"
 
 ```bash
 python3 -m unittest discover -s skills/business-analysis/scripts -p 'test_*.py' -v
-python3 -m py_compile skills/business-analysis/scripts/check_ids.py skills/business-analysis/scripts/test_check_ids.py
+python3 -m unittest discover -s scripts -p 'test_*.py' -v
+python3 scripts/check_eval_leakage.py
+python3 -m py_compile skills/business-analysis/scripts/check_ids.py skills/business-analysis/scripts/test_check_ids.py scripts/check_links.py scripts/check_eval_leakage.py scripts/test_check_eval_leakage.py
 python3 scripts/check_links.py
 ```
 
