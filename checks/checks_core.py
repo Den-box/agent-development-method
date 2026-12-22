@@ -11,6 +11,7 @@ from pathlib import Path
 from check_test_tree import compare_snapshot
 
 TEXT_SUFFIXES = {".md", ".txt", ".json", ".py", ".yaml", ".yml"}
+SENSITIVE_EXCLUDED_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"}
 AGENT_TERMS = re.compile(r"агент|методик|пакет|claude|gemini|codex|deepseek|kimi", re.IGNORECASE)
 SECRET_ASSIGNMENT = re.compile(r"(?i)(password|passwd|token|secret|api[_-]?key|private[_-]?key)\s*[:=]\s*([^\s#]+)")
 EMAIL = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
@@ -236,14 +237,33 @@ def check_sensitive(workspace, repo=None, base=None, history=False):
     findings = []
     workspace = Path(workspace)
     for path in sorted(workspace.rglob("*")):
+        relative = path.relative_to(workspace)
+        if any(part in SENSITIVE_EXCLUDED_DIRS for part in relative.parts):
+            continue
         if path.is_file() and path.suffix in TEXT_SUFFIXES:
-            findings.extend(sensitive_matches(path.read_text(encoding="utf-8"), str(path.relative_to(workspace))))
+            findings.extend(sensitive_matches(path.read_text(encoding="utf-8", errors="replace"), str(relative)))
     if repo and base:
-        diff = subprocess.run(["git", "-C", str(repo), "diff", "--unified=0", f"{base}...HEAD"], capture_output=True, text=True, check=True).stdout
+        diff = subprocess.run(
+            ["git", "-C", str(repo), "diff", "--unified=0", f"{base}...HEAD"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=True,
+        ).stdout
         added = "\n".join(line[1:] for line in diff.splitlines() if line.startswith("+") and not line.startswith("+++"))
         findings.extend(sensitive_matches(added, "diff"))
-        if history:
-            log = subprocess.run(["git", "-C", str(repo), "log", "-p", "--all"], capture_output=True, text=True, check=True).stdout
+    if history:
+        history_repo = repo or (workspace if (workspace / ".git").exists() else None)
+        if history_repo:
+            log = subprocess.run(
+                ["git", "-C", str(history_repo), "log", "-p", "--all"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                check=True,
+            ).stdout
             findings.extend(sensitive_matches(log, "history"))
     return findings
 

@@ -79,6 +79,27 @@ class ChecksTest(unittest.TestCase):
         self.assertTrue(findings)
         self.assertNotIn(secret, " ".join(findings))
 
+    def test_sensitive_skips_venv_and_node_modules(self):
+        venv_file = self.workspace / ".venv" / "Lib" / "site-packages" / "pkg.py"
+        venv_file.parent.mkdir(parents=True)
+        venv_file.write_text("password = 'dummy'\ncontact = 'pkg@example.com'\n", encoding="utf-8")
+        nm_file = self.workspace / "node_modules" / "lib" / "index.json"
+        nm_file.parent.mkdir(parents=True)
+        nm_file.write_text('{"token": "abc123"}\n', encoding="utf-8")
+        self.assertEqual([], check_sensitive(self.workspace))
+
+    def test_sensitive_history_scans_workspace_repo_without_base(self):
+        repo, _ = self.make_repo("Add temporary secret")
+        (repo / "leak.txt").write_text("token=real_secret_value\n", encoding="utf-8")
+        subprocess.run(["git", "add", "leak.txt"], cwd=repo, check=True)
+        subprocess.run(["git", "commit", "-qm", "Commit secret"], cwd=repo, check=True)
+        (repo / "leak.txt").unlink()
+        subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+        subprocess.run(["git", "commit", "-qm", "Remove secret"], cwd=repo, check=True)
+        self.assertEqual([], check_sensitive(repo, history=False))
+        findings = check_sensitive(repo, history=True)
+        self.assertTrue(any(f.startswith("history:") for f in findings))
+
     def make_repo(self, message):
         repo = Path(self.temp.name) / "repo"
         repo.mkdir()
