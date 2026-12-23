@@ -68,12 +68,12 @@ python3 checks/run.py next projects/<проект>/tasks/init/ --stage init --re
 
 | Файл | Что записать |
 |---|---|
-| `mode.json` | `mode`, `mode_quote` и `storage_quote` — слова человека о режиме и хранении, `approved_by`, `approved_at`, `agent_terms`. Почту автора коммитов сюда не пиши: её место в `AGENTS.md` проекта |
+| `mode.json` | `mode`, `mode_quote` и `storage_quote` — слова человека о режиме и хранении, `approved_by`, `approved_at`, `agent_terms`, `expected_author` — разрешённые имя и почта автора коммитов |
 | `environment.json` | `commands` — список `name`, `command`, `expected_exit`; `guard_command`, если среда что-то удаляет |
-| `storage.json` | `remote` — закрытое хранилище записей |
+| `storage.json` | `remote` — закрытое хранилище записей; без него — `decision` с цитатой, `approved_by` и `approved_at` |
 | `conflicts.md` | Карточки дыр, те же, что в `projects/<проект>/conflicts.md` |
 
-Если человек решил работать без закрытого хранилища, пропуск записывается его словами, датой и причиной: `--skip-check storage_init --approved-by <кто> --approved-at <дата> --skip-reason "<цитата>"`.
+Если человек решил работать без закрытого хранилища, запиши его решение в `storage.json`: `decision` — цитата, `approved_by` — кто, `approved_at` — когда. Пропуск проверки `--skip-check storage_init` для этого не нужен.
 
 Пока вывод не «Проверки пройдены», не говори «проект подключён»: назови, что осталось. Скрипт проверяет согласия, команды и карточки, но карту слоёв и пять блоков не видит — их сверь по таблице выше сам.
 

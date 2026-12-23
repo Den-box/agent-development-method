@@ -4,9 +4,10 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parent)
 
 from checks_core import run_checks
-from orchestrator import next_stage, record_step, scaffold, summary
+from orchestrator import next_stage, record_step, record_holes, scaffold
 
 CHECK_NAMES = ("request", "tests", "steps", "sensitive", "invisible", "agents", "conflicts", "impact", "worktree", "environment_init", "storage_init", "work_mode")
 
@@ -53,9 +54,9 @@ def main():
             print(f"Рабочая папка создана: {workspace}")
             return 0
         if args.command == "next":
-            result = next_stage(args.workspace, args.stage, args.repo, args.base, args.skip_check, args.attempt, args.approved_by, args.approved_at, args.skip_reason)
+            result = next_stage(args.workspace, args.stage, args.repo, args.base, args.skip_check, args.attempt, args.approved_by, args.approved_at, args.skip_reason, history=args.history)
         elif args.command == "holes":
-            print(summary(args.workspace))
+            print(record_holes(args.workspace))
             return 0
         elif args.command == "record-step":
             record_step(args.workspace, args.step, args.evidence, args.repo, args.base)

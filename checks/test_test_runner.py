@@ -43,6 +43,22 @@ class TestRunnerTest(unittest.TestCase):
         evidence = run_tests(self.repo, head, self.tests, "python3 acceptance_tests/test_value.py")
         self.assertEqual(0, evidence["red"][0]["exit_code"])
 
+    def test_green_and_before_after_are_preserved(self):
+        evidence = run_tests(self.repo, self.base, self.tests, "python3 acceptance_tests/test_value.py")
+        self.assertEqual(1, evidence["red"][0]["exit_code"])
+        (self.repo / "value.txt").write_text("2\n", encoding="utf-8")
+        subprocess.run(["git", "add", "value.txt"], cwd=self.repo, check=True)
+        subprocess.run(["git", "commit", "-qm", "Change value"], cwd=self.repo, check=True)
+        head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.repo, text=True).strip()
+        evidence = run_tests(self.repo, head, self.tests, "python3 acceptance_tests/test_value.py", result_key="green", evidence=evidence)
+        self.assertEqual(1, len(evidence["red"]))
+        self.assertEqual(1, len(evidence["green"]))
+        self.assertEqual(0, evidence["green"][0]["exit_code"])
+        evidence = run_tests(self.repo, self.base, self.tests, "python3 acceptance_tests/test_value.py", change_type="refactoring", result_key="before", evidence=evidence)
+        evidence = run_tests(self.repo, head, self.tests, "python3 acceptance_tests/test_value.py", change_type="refactoring", result_key="after", evidence=evidence)
+        self.assertEqual(1, len(evidence["before"]))
+        self.assertEqual(1, len(evidence["after"]))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -3,7 +3,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from checks_core import run_checks, STAGE_STEPS
+from checks_core import run_checks, conflict_texts, conflict_cards
 
 STAGES = ("init", "after-a", "after-e", "package")
 STEP_FOR_STAGE = {"init": "0", "after-a": "A", "after-e": "E", "package": "Z"}
@@ -42,21 +42,18 @@ def scaffold(workspace):
     return workspace
 
 
-def next_stage(workspace, stage, repo=None, base=None, skip=None, attempt=1, approved_by=None, approved_at=None, skip_reason=None):
+def next_stage(workspace, stage, repo=None, base=None, skip=None, attempt=1, approved_by=None, approved_at=None, skip_reason=None, history=False):
     workspace = Path(workspace)
-    result = run_checks(workspace, stage, repo, base, skip=skip, attempt=attempt, approved_by=approved_by, approved_at=approved_at, skip_reason=skip_reason)
+    result = run_checks(workspace, stage, repo, base, history=history, skip=skip, attempt=attempt, approved_by=approved_by, approved_at=approved_at, skip_reason=skip_reason)
     if not result["passed"]:
         return result
     evidence = workspace / "runs" / f"{result['stage']}.json"
     write_json(evidence, result)
     steps_path = workspace / "steps.json"
     steps = json.loads(steps_path.read_text(encoding="utf-8"))
-    completed_steps = set(STAGE_STEPS.get(stage, ["0"]))
-    ordered_steps = ["0", "A", "B", "V", "G", "D", "E", "J", "Z"]
     current_step = STEP_FOR_STAGE[stage]
-    completed_steps.update(ordered_steps[:ordered_steps.index(current_step) + 1])
     for step in steps:
-        if step.get("step") in completed_steps:
+        if step.get("step") == current_step:
             step["status"] = "done"
             step["evidence"] = str(evidence.relative_to(workspace))
             step["exit_code"] = 0
@@ -67,9 +64,10 @@ def next_stage(workspace, stage, repo=None, base=None, skip=None, attempt=1, app
     orchestration_path = workspace / "orchestration.json"
     orchestration = json.loads(orchestration_path.read_text(encoding="utf-8"))
     if repo and base:
-        sha = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
-        if sha not in orchestration["commits"]:
-            orchestration["commits"].append(sha)
+        commits = subprocess.check_output(["git", "-C", str(repo), "rev-list", "--ancestry-path", f"{base}..HEAD"], text=True).splitlines()
+        for sha in commits:
+            if sha not in orchestration["commits"]:
+                orchestration["commits"].append(sha)
     current = STAGES.index(stage)
     orchestration["stage"] = STAGES[min(current + 1, len(STAGES) - 1)]
     write_json(orchestration_path, orchestration)
@@ -77,39 +75,65 @@ def next_stage(workspace, stage, repo=None, base=None, skip=None, attempt=1, app
 
 
 def record_step(workspace, step_id, evidence, repo=None, base=None):
-    workspace = Path(workspace)
-    evidence_path = Path(evidence)
-    if not evidence_path.is_file():
-        raise ValueError(f"Файл доказательства не найден: {evidence_path}")
+    workspace = Path(workspace).resolve()
+    evidence_path = Path(evidence).resolve()
+    if not evidence_path.is_file() or evidence_path.stat().st_size == 0:
+        raise ValueError(f"Файл доказательства не найден или пуст: {evidence_path}")
+    try:
+        relative = evidence_path.relative_to(workspace)
+    except ValueError as error:
+        raise ValueError("Доказательство должно находиться внутри рабочей папки") from error
+    head = None
+    if step_id == "J":
+        if not repo:
+            raise ValueError("Для ревью нужен repo и сверка с HEAD")
+        head = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
+        first_line = evidence_path.read_text(encoding="utf-8").splitlines()[0]
+        match = re.search(r"\b[0-9a-f]{7,40}\b", first_line)
+        if not match or not head.startswith(match.group(0)):
+            raise ValueError("Первая строка ревью должна содержать коммит HEAD")
     steps_path = workspace / "steps.json"
     steps = json.loads(steps_path.read_text(encoding="utf-8"))
     for step in steps:
         if step.get("step") == step_id:
             step["status"] = "done"
-            step["evidence"] = str(evidence_path)
+            step["evidence"] = str(relative)
             step["command"] = "independent-review"
             if repo and base:
-                step["sha"] = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
+                step["sha"] = head or subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
             break
     else:
         raise ValueError(f"Неизвестный шаг: {step_id}")
     write_json(steps_path, steps)
 
 
-def summary(workspace):
+def record_holes(workspace):
     workspace = Path(workspace)
-    text = (workspace / "conflicts.md").read_text(encoding="utf-8")
+    text = summary(workspace)
+    runs = workspace / "runs"
+    runs.mkdir(exist_ok=True)
+    (runs / "holes.txt").write_text(text + "\n", encoding="utf-8")
+    steps_path = workspace / "steps.json"
+    steps = json.loads(steps_path.read_text(encoding="utf-8"))
+    for step in steps:
+        if step.get("step") == "0":
+            step["status"] = "done"
+            step["evidence"] = "runs/holes.txt"
+            step["exit_code"] = 0
+    write_json(steps_path, steps)
+    return text
+
+
+def summary(workspace):
     groups = {}
-    for match in re.finditer(r"(?m)^## (К-\d+)\. (.+)$", text):
-        start = match.start()
-        next_match = re.search(r"(?m)^## К-\d+\. ", text[match.end():])
-        end = match.end() + next_match.start() if next_match else len(text)
-        body = text[start:end]
-        fields = {field: (re.search(rf"(?m)^{field}:\s*(.+)$", body).group(1) if re.search(rf"(?m)^{field}:\s*(.+)$", body) else "") for field in ("Тип", "Критичность", "Дата открытия", "Владелец", "Следующий шаг", "Срок", "Статус", "Решение")}
-        if fields["Статус"] == "принят как факт":
-            continue
-        owner = fields["Владелец"] or "не назначен"
-        groups.setdefault(owner, []).append((match.group(1), match.group(2), fields))
+    for text in conflict_texts(workspace):
+        for heading, body in conflict_cards(text):
+            match = re.match(r"(К-\d+)\. (.+)", heading)
+            fields = {field: (re.search(rf"(?m)^{field}:\s*(.+)$", body).group(1) if re.search(rf"(?m)^{field}:\s*(.+)$", body) else "") for field in ("Тип", "Критичность", "Дата открытия", "Владелец", "Следующий шаг", "Срок", "Статус", "Решение")}
+            if fields["Статус"] in {"разрешён", "принят как факт"}:
+                continue
+            owner = fields["Владелец"] or "не назначен"
+            groups.setdefault(owner, []).append((match.group(1), match.group(2), fields))
     lines = []
     for owner, items in sorted(groups.items()):
         lines.append(f"{owner}:")

@@ -6,13 +6,24 @@ import hashlib
 import shutil
 import tempfile
 import xml.etree.ElementTree as ET
+from datetime import date
 from pathlib import Path
 
 from check_test_tree import compare_snapshot
 
-TEXT_SUFFIXES = {".md", ".txt", ".json", ".py", ".yaml", ".yml"}
 AGENT_TERMS = re.compile(r"агент|методик|пакет|claude|gemini|codex|deepseek|kimi", re.IGNORECASE)
 SECRET_ASSIGNMENT = re.compile(r"(?i)(password|passwd|token|secret|api[_-]?key|private[_-]?key)\s*[:=]\s*([^\s#]+)")
+URI_SECRET = re.compile(r"(?i)\b[a-z][a-z0-9+.-]*://([^\s:/@]+):([^\s/@]+)@([^\s]+)")
+SCALE_LAYERS = {
+    "1": ("business-analysis.md, product.md", "business-analysis, product-analysis"),
+    "2": ("product.md, design.md", "product-analysis, interface-design"),
+    "3": ("product.md, spec.md", "product-analysis, system-analysis"),
+    "4": ("Контракт", "system-analysis"),
+    "5": ("spec.md, architecture.md", "system-analysis, technical-design"),
+    "6": ("spec.md, environment.md", "system-analysis, technical-design"),
+    "7": ("spec.md", "system-analysis"),
+    "8": ("environment.md, architecture.md", "technical-design, release-and-observe"),
+}
 EMAIL = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 PEM = re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----")
 PHONE = re.compile(r"(?<!\d)(?:\+7|8)[\s(]?\d{3}[)\s-]?\d{3}[\s-]?\d{2}[\s-]?\d{2}(?!\d)")
@@ -23,7 +34,7 @@ QUESTION_IDS = [str(index) for index in range(1, 9)]
 STAGE_STEPS = {
     "after-a": ["0"],
     "after-e": ["0", "A"],
-    "package": ["0", "A", "B", "V", "G", "D", "E", "J"],
+    "package": ["0", "A", "E", "J"],
 }
 
 
@@ -165,7 +176,7 @@ def check_steps(workspace, stage):
     return errors
 
 
-def check_tests(workspace):
+def check_tests(workspace, repo=None, base=None):
     workspace = Path(workspace)
     evidence_path = workspace / "evidence.json"
     if not evidence_path.is_file():
@@ -174,21 +185,38 @@ def check_tests(workspace):
     change_type = evidence.get("change_type", "new")
     if change_type == "documentation":
         return []
+    if not repo or not base:
+        return ["Для сверки прогонов с коммитами нужны repo и base"]
     errors = []
-    if change_type in {"new", "defect"}:
-        red = evidence.get("red", [])
-        if not red:
-            errors.append("Нет красного результата на старом поведении")
-        for index, run in enumerate(red):
-            if run.get("exit_code", 0) == 0 or not run.get("output"):
-                errors.append(f"Красный прогон {index + 1} не доказан")
-            if not run.get("recorded_by") or run.get("recorded_by") != "orchestrator":
-                errors.append(f"Красный прогон {index + 1} не записан оркестратором")
-    else:
-        for key in ("before", "after"):
-            runs = evidence.get(key, [])
-            if not runs or any(run.get("exit_code") != 0 for run in runs):
-                errors.append(f"Проверки {key} не прошли")
+    head = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
+    expected = {
+        "red": (base, 1, "Нет красного результата на старом поведении"),
+        "green": (head, 0, "Нет зелёного результата на текущем коммите"),
+        "before": (base, 0, "Проверки before не прошли"),
+        "after": (head, 0, "Проверки after не прошли"),
+    }
+    keys = ("red", "green") if change_type in {"new", "defect"} else ("before", "after")
+    for key in keys:
+        expected_sha, expected_exit, missing_message = expected[key]
+        runs = evidence.get(key, [])
+        if not runs:
+            errors.append(missing_message)
+        for index, run in enumerate(runs):
+            label = f"Прогон {key} {index + 1}"
+            if run.get("exit_code") != expected_exit and not (key == "red" and run.get("exit_code") != 0):
+                errors.append(f"{label}: ожидался {'ненулевой' if expected_exit else 'нулевой'} код выхода")
+            if not run.get("output"):
+                errors.append(f"{label}: нет вывода")
+            if not run.get("command"):
+                errors.append(f"{label}: нет команды")
+            if run.get("recorded_by") != "orchestrator":
+                errors.append(f"{label}: не записан оркестратором")
+            sha = run.get("sha", "")
+            commit = subprocess.run(["git", "-C", str(repo), "cat-file", "-e", f"{sha}^{{commit}}"], capture_output=True)
+            if not sha or commit.returncode != 0:
+                errors.append(f"{label}: коммит {sha or 'не указан'} не существует")
+            elif sha != expected_sha:
+                errors.append(f"{label}: SHA не совпадает с требуемым {expected_sha}")
     manifest = workspace / "test-manifest.json"
     tests = workspace / "tests"
     if not manifest.is_file():
@@ -201,16 +229,27 @@ def check_tests(workspace):
 
 
 def luhn_or_placeholder(value):
-    return value.lower() in {"<...>", "...", "example", "placeholder", "null"}
+    normalized = value.strip().strip("'\"").lower()
+    if normalized in {"<...>", "...", "example", "placeholder", "null", "dummy", "changeme"}:
+        return True
+    if normalized.startswith(("${", "$", "<", "{{", "os.environ", "process.env", "system.getenv", "getenv", "env[")):
+        return True
+    return "environ" in normalized or "getenv" in normalized
 
 
-def sensitive_matches(text, path="<text>"):
+def sensitive_matches(text, path="<text>", allowed_email=None):
     findings = []
     for line_number, line in enumerate(text.splitlines(), 1):
         for match in SECRET_ASSIGNMENT.finditer(line):
             if not luhn_or_placeholder(match.group(2)):
                 findings.append(f"{path}:{line_number}:секрет")
-        if EMAIL.search(line):
+        for match in URI_SECRET.finditer(line):
+            if not luhn_or_placeholder(match.group(2)):
+                findings.append(f"{path}:{line_number}:пароль в адресе")
+        email_line = line
+        if allowed_email:
+            email_line = EMAIL.sub(lambda match: "" if match.group(0).lower() == allowed_email.lower() else match.group(0), line)
+        if EMAIL.search(email_line):
             findings.append(f"{path}:{line_number}:email")
         if PEM.search(line):
             findings.append(f"{path}:{line_number}:ключ")
@@ -229,23 +268,64 @@ def sensitive_matches(text, path="<text>"):
     return findings
 
 
+def history_sensitive_matches(log_text):
+    findings = []
+    commit = ""
+    path = ""
+    for line in log_text.splitlines():
+        if line.startswith("commit "):
+            commit = line.split()[1][:12]
+            path = ""
+        elif line.startswith("diff --git "):
+            path = line.split(" b/")[-1]
+        elif line.startswith("+") and not line.startswith("+++"):
+            findings.extend(sensitive_matches(line[1:], f"{commit}:{path}"))
+    return findings
+
+
+def workspace_files(workspace):
+    workspace = Path(workspace)
+    result = subprocess.run(["git", "-C", str(workspace), "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", "."], capture_output=True, text=True)
+    if result.returncode == 0:
+        for name in result.stdout.split("\0"):
+            if name:
+                path = workspace / name
+                if path.is_file():
+                    yield path
+        return
+    for path in sorted(workspace.rglob("*")):
+        if path.is_file() and ".git" not in path.parts:
+            yield path
+
+
+def read_text(path):
+    data = path.read_bytes()
+    if b"\0" in data:
+        return None
+    return data.decode("utf-8", errors="replace")
+
+
 def check_sensitive(workspace, repo=None, base=None, history=False):
-    if shutil.which("gitleaks"):
-        result = subprocess.run(["gitleaks", "detect", "--no-git", "-s", str(workspace)], capture_output=True, text=True)
-        return [] if result.returncode == 0 else ["gitleaks: обнаружены потенциальные секреты"]
     findings = []
     workspace = Path(workspace)
-    for path in sorted(workspace.rglob("*")):
-        if path.is_file() and path.suffix in TEXT_SUFFIXES:
-            findings.extend(sensitive_matches(path.read_text(encoding="utf-8"), str(path.relative_to(workspace))))
+    expected = load_json(workspace / "mode.json", {}).get("expected_author", {})
+    allowed_email = expected.get("email")
+    for path in workspace_files(workspace):
+        text = read_text(path)
+        if text is not None:
+            findings.extend(sensitive_matches(text, str(path.relative_to(workspace)), allowed_email))
     if repo and base:
         diff = subprocess.run(["git", "-C", str(repo), "diff", "--unified=0", f"{base}...HEAD"], capture_output=True, text=True, check=True).stdout
         added = "\n".join(line[1:] for line in diff.splitlines() if line.startswith("+") and not line.startswith("+++"))
         findings.extend(sensitive_matches(added, "diff"))
-        if history:
-            log = subprocess.run(["git", "-C", str(repo), "log", "-p", "--all"], capture_output=True, text=True, check=True).stdout
-            findings.extend(sensitive_matches(log, "history"))
-    return findings
+    if repo and history:
+        log = subprocess.run(["git", "-C", str(repo), "log", "-p", "--all"], capture_output=True, text=True, check=True).stdout
+        findings.extend(history_sensitive_matches(log))
+    if shutil.which("gitleaks"):
+        result = subprocess.run(["gitleaks", "detect", "--no-git", "-s", str(workspace)], capture_output=True, text=True)
+        if result.returncode != 0:
+            findings.append("gitleaks: обнаружены потенциальные секреты")
+    return list(dict.fromkeys(findings))
 
 
 def agent_pattern(workspace):
@@ -315,31 +395,65 @@ def check_agents(workspace, repo=None):
     return errors
 
 
-def check_conflicts(workspace):
+def project_root(workspace):
     workspace = Path(workspace)
-    path = workspace / "conflicts.md"
-    if not path.is_file():
-        return ["Нет conflicts.md"]
-    text = path.read_text(encoding="utf-8")
+    return workspace.parent.parent if workspace.parent.name == "tasks" else workspace
+
+
+def conflict_texts(workspace):
+    workspace = Path(workspace)
+    paths = [project_root(workspace) / "conflicts.md", workspace / "conflicts.md"]
+    result = []
+    seen = set()
+    for path in paths:
+        if path.is_file() and path not in seen:
+            result.append(path.read_text(encoding="utf-8"))
+            seen.add(path)
+    return result
+
+
+def conflict_cards(text):
     matches = list(re.finditer(r"(?m)^## (К-\d+\. .+)$", text))
-    if not matches:
+    for index, match in enumerate(matches):
+        end = matches[index + 1].start() if index + 1 < len(matches) else len(text)
+        yield match.group(1), text[match.end():end]
+
+
+def check_conflicts(workspace, stage="package"):
+    texts = conflict_texts(workspace)
+    if not texts:
+        return ["Нет conflicts.md проекта или задачи"]
+    cards = [card for text in texts for card in conflict_cards(text)]
+    if not cards and stage == "init":
         return ["В conflicts.md нет карточек дыр"]
     errors = []
     required = ("Тип", "Критичность", "Дата открытия", "Владелец", "Следующий шаг", "Срок", "Статус", "Решение")
-    for index, match in enumerate(matches):
-        end = matches[index + 1].start() if index + 1 < len(matches) else len(text)
-        heading = match.group(1)
-        body = text[match.end():end]
+    for heading, body in cards:
         for field in required:
             if not re.search(rf"(?m)^{re.escape(field)}:\s*\S+", body):
                 errors.append(f"{heading}: нет поля {field}")
         status = re.search(r"(?m)^Статус:\s*(.+)$", body)
         criticality = re.search(r"(?m)^Критичность:\s*(.+)$", body)
-        opened = re.search(r"(?m)^Дата открытия:\s*(.+)$", body)
-        if status and "открыт" in status.group(1) and criticality and criticality.group(1).lower() in {"production", "критические данные"}:
-            if opened and opened.group(1) < "2000-01-01":
-                errors.append(f"{heading}: критическая дыра просрочена")
+        deadline = re.search(r"(?m)^Срок:\s*(.+)$", body)
+        if status and "открыт" in status.group(1) and criticality and criticality.group(1).lower() in {"production", "критические данные"} and deadline:
+            try:
+                overdue = date.fromisoformat(deadline.group(1).strip()) < date.today()
+            except ValueError:
+                errors.append(f"{heading}: срок не в формате ГГГГ-ММ-ДД")
+            else:
+                if overdue:
+                    errors.append(f"{heading}: критическая дыра просрочена; закрыть, перенести срок или принять как факт")
     return errors
+
+
+def layer_disabled(workspace, document):
+    agents = project_root(workspace) / "AGENTS.md"
+    if not agents.is_file():
+        return False
+    for line in agents.read_text(encoding="utf-8").splitlines():
+        if line.startswith("|") and document.lower() in line.lower():
+            return "отключён" in line.lower()
+    return False
 
 
 def check_impact(workspace, repo=None, base=None):
@@ -350,16 +464,99 @@ def check_impact(workspace, repo=None, base=None):
     answers = impact.get("answers", [])
     errors = []
     by_id = {answer.get("question"): answer for answer in answers}
+    cards = [card for text in conflict_texts(workspace) for card in conflict_cards(text)]
     for question in QUESTION_IDS:
         answer = by_id.get(question)
         if not answer or answer.get("answer") not in {"yes", "no"} or not answer.get("evidence"):
             errors.append(f"Вопрос {question}: нет ответа yes/no и доказательства")
+            continue
+        if answer["answer"] == "no":
+            continue
+        document, skill = SCALE_LAYERS[question]
+        if layer_disabled(workspace, document):
+            continue
+        doc = answer.get("doc")
+        hole = answer.get("hole")
+        if doc:
+            doc_path = (project_root(workspace) / doc).resolve()
+            try:
+                doc_path.relative_to(project_root(workspace).resolve())
+            except ValueError:
+                errors.append(f"Вопрос {question}: документ вне projects/<проект>/")
+            else:
+                if not doc_path.is_file():
+                    errors.append(f"Вопрос {question}: документ не существует: {doc}")
+        elif hole:
+            matching = [body for heading, body in cards if heading.startswith(f"{hole}.")]
+            if not matching:
+                errors.append(f"Вопрос {question}: нет карточки {hole}")
+            else:
+                body = matching[0]
+                if not re.search(r"(?m)^Чем закрыть:\s*\S+", body):
+                    errors.append(f"{hole}: нет поля «Чем закрыть»")
+                solution = re.search(r"(?m)^Решение:\s*(.+)$", body)
+                if not solution or not any(choice in solution.group(1) for choice in ("закрыть сейчас", "записать", "принять")):
+                    errors.append(f"{hole}: нужно решение человека — закрыть сейчас, записать или принять")
+        else:
+            errors.append(f"Вопрос {question}: укажи doc или hole; документ: {document}; скилл: {skill}")
     if repo and base:
         changed = subprocess.run(["git", "-C", str(repo), "diff", "--name-only", f"{base}...HEAD"], capture_output=True, text=True, check=True).stdout.splitlines()
         allowed = set(impact.get("files", []))
         for path in changed:
             if path not in allowed:
                 errors.append(f"Файл не назван в карте влияния: {path}")
+    return errors
+
+
+def check_package_impact(workspace):
+    impact = load_json(Path(workspace) / "impact.json", {})
+    package_path = Path(workspace) / "package.md"
+    if not package_path.is_file():
+        return []
+    text = package_path.read_text(encoding="utf-8")
+    errors = []
+    for answer in impact.get("answers", []):
+        if answer.get("answer") != "yes":
+            continue
+        question = answer.get("question")
+        if answer.get("doc") and answer["doc"] not in text:
+            errors.append(f"Вопрос {question}: в пакете нет документа решения {answer['doc']}")
+        if answer.get("hole") and answer["hole"] not in text:
+            errors.append(f"Вопрос {question}: в пакете нет карточки {answer['hole']}")
+    return errors
+
+
+def check_project_map(workspace):
+    agents = project_root(workspace) / "AGENTS.md"
+    if not agents.is_file():
+        return ["Нет projects/<проект>/AGENTS.md с картой слоёв"]
+    lines = agents.read_text(encoding="utf-8").splitlines()
+    errors = []
+    cards = [card for text in conflict_texts(workspace) for card in conflict_cards(text)]
+    required = ("business-analysis.md", "vision.md", "product.md", "design.md", "spec.md", "Контракт", "architecture.md")
+    for document in required:
+        row = next((line for line in lines if line.startswith("|") and document.lower() in line.lower()), None)
+        if not row:
+            errors.append(f"В карте документов нет строки {document}")
+            continue
+        columns = [column.strip() for column in row.strip().strip("|").split("|")]
+        if len(columns) < 3 or columns[2] not in {"создан", "дыра", "отключён", "нет ответа"}:
+            errors.append(f"{document}: статус должен быть создан, дыра, отключён или нет ответа")
+            continue
+        if columns[2] in {"дыра", "нет ответа"}:
+            matching = [body for heading, body in cards if document.lower() in heading.lower()]
+            if not matching:
+                errors.append(f"{document}: нужна карточка дыры")
+            elif not re.search(r"(?m)^Чем закрыть:\s*\S+", matching[0]):
+                errors.append(f"{document}: в карточке нет «Чем закрыть»")
+    for number in range(1, 12):
+        row = next((line for line in lines if re.match(rf"^\|\s*{number}\.\s", line)), None)
+        if not row:
+            errors.append(f"В таблице процесса нет этапа {number}")
+            continue
+        columns = [column.strip() for column in row.strip().strip("|").split("|")]
+        if len(columns) < 5 or not columns[-1] or any("<" in column and ">" in column for column in columns):
+            errors.append(f"Этап {number}: не заполнен статус процесса")
     return errors
 
 
@@ -399,15 +596,18 @@ def check_storage_init(workspace, repo=None):
     storage = load_json(workspace / "storage.json")
     if storage is None:
         return ["Нет storage.json"]
-    if not storage.get("remote"):
-        return ["Не указан закрытый remote записей"]
-    if not repo:
+    if storage.get("remote"):
+        if not repo:
+            return []
+        with tempfile.TemporaryDirectory() as tmp:
+            result = subprocess.run(["git", "clone", "--no-checkout", storage["remote"], tmp], capture_output=True, text=True)
+            if result.returncode != 0:
+                return ["Пробный clone хранилища записей не прошёл"]
         return []
-    with tempfile.TemporaryDirectory() as tmp:
-        result = subprocess.run(["git", "clone", "--no-checkout", storage["remote"], tmp], capture_output=True, text=True)
-        if result.returncode != 0:
-            return ["Пробный clone хранилища записей не прошёл"]
-    return []
+    quote = storage.get("decision") or storage.get("quote")
+    if quote and storage.get("approved_by") and storage.get("approved_at"):
+        return []
+    return ["Укажите закрытый remote или решение без него: цитату, автора и дату"]
 
 
 def check_worktree(workspace, repo=None, base=None):
@@ -428,6 +628,19 @@ def check_worktree(workspace, repo=None, base=None):
         if path not in allowed:
             errors.append(f"Неучтённое изменение рабочей копии: {path}")
     return errors
+
+
+def check_review_current(workspace, repo):
+    if not repo:
+        return ["Для сверки ревью с HEAD нужен repo"]
+    steps = load_json(Path(workspace) / "steps.json", [])
+    review = next((step for step in steps if step.get("step") == "J"), None)
+    if not review or review.get("status") != "done":
+        return []
+    head = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
+    if review.get("sha") != head:
+        return ["Нужна повторная проверка изменений: ревью записано на другой коммит"]
+    return []
 
 
 def write_junit(workspace, result):
@@ -454,23 +667,26 @@ def run_checks(workspace, stage="package", repo=None, base=None, history=False, 
         checks["work_mode"] = check_work_mode(workspace)
         checks["impact"] = check_impact(workspace, repo if stage == "after-e" else None, base if stage == "after-e" else None)
     if stage in {"after-e", "package"}:
-        checks["tests"] = check_tests(workspace)
+        checks["tests"] = check_tests(workspace, repo, base)
     if stage != "init":
         checks["steps"] = check_steps(workspace, stage)
-    checks["sensitive"] = check_sensitive(workspace, repo, base, history)
+    sensitive_findings = check_sensitive(workspace, repo, base, history)
+    checks["sensitive"] = [] if stage == "init" else sensitive_findings
     if stage in {"after-e", "package", "init"}:
         checks["invisible"] = check_invisible(workspace, repo, base)
     if stage in {"after-a", "package", "init"}:
         checks["agents"] = check_agents(workspace, repo)
-    if stage in {"after-a", "package", "init"}:
-        checks["conflicts"] = check_conflicts(workspace)
+        checks["conflicts"] = check_conflicts(workspace, stage)
     if stage == "after-e":
         checks["impact"] = check_impact(workspace, repo, base)
     if stage == "package":
         checks["worktree"] = check_worktree(workspace, repo, base)
+        checks["review_head"] = check_review_current(workspace, repo)
+        checks["package_impact"] = check_package_impact(workspace)
     if stage == "init":
         checks["environment_init"] = check_environment_init(workspace, repo)
         checks["storage_init"] = check_storage_init(workspace, repo)
+        checks["project_map"] = check_project_map(workspace)
     allowed_skips = set(checks)
     unknown_skips = set(skip or []) - allowed_skips
     if unknown_skips:
@@ -491,6 +707,8 @@ def run_checks(workspace, stage="package", repo=None, base=None, history=False, 
     }
     if skip:
         result["approval"] = {"approved_by": approved_by, "approved_at": approved_at, "reason": skip_reason}
+    if stage == "init" and sensitive_findings:
+        result["warnings"] = sensitive_findings
     output = workspace / "checks.json"
     output.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     write_junit(workspace, result)

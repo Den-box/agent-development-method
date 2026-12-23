@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 from check_test_tree import write_snapshot
-from orchestrator import next_stage, record_step, scaffold, summary
+from orchestrator import next_stage, record_holes, record_step, scaffold, summary
 
 
 class OrchestratorTest(unittest.TestCase):
@@ -33,6 +33,10 @@ class OrchestratorTest(unittest.TestCase):
             "# Дыры\n\n## К-1. Тестовая дыра\nТип: дыра\nКритичность: обычная\nДата открытия: 2026-01-01\nВладелец: тест\nСледующий шаг: решено\nСрок: 2026-12-31\nСтатус: разрешён\nРешение: подтверждено\n",
             encoding="utf-8",
         )
+        documents = ("business-analysis.md", "vision.md", "product.md", "design.md", "spec.md", "Контракт", "architecture.md")
+        rows = "\n".join(f"| {name} | источник | создан | проверено | подтверждено |" for name in documents)
+        stages = "\n".join(f"| {number}. Этап | правило | роль | результат | есть |" for number in range(1, 12))
+        (self.workspace / "AGENTS.md").write_text(f"## Карта документов\n\n{rows}\n\n## Процесс компании\n\n{stages}\n", encoding="utf-8")
         (self.workspace / "tests" / "test_field.py").write_text("assert True\n", encoding="utf-8")
         write_snapshot(self.workspace / "tests", self.workspace / "test-manifest.json")
         self.repo = Path(self.temp.name) / "repo"
@@ -47,6 +51,12 @@ class OrchestratorTest(unittest.TestCase):
         (self.repo / "main.py").write_text("print('changed')\n", encoding="utf-8")
         subprocess.run(["git", "add", "main.py"], cwd=self.repo, check=True)
         subprocess.run(["git", "commit", "-qm", "Update field"], cwd=self.repo, check=True)
+        head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.repo, text=True).strip()
+        (self.workspace / "evidence.json").write_text(json.dumps({
+            "change_type": "new",
+            "red": [{"command": "pytest", "exit_code": 1, "output": "missing", "recorded_by": "orchestrator", "sha": self.base}],
+            "green": [{"command": "pytest", "exit_code": 0, "output": "passed", "recorded_by": "orchestrator", "sha": head}],
+        }), encoding="utf-8")
 
     def tearDown(self):
         self.temp.cleanup()
@@ -56,30 +66,77 @@ class OrchestratorTest(unittest.TestCase):
             result = next_stage(self.workspace, stage, self.repo, self.base)
             self.assertTrue(result["passed"], result)
         review = self.workspace / "review.md"
-        review.write_text("Независимая проверка", encoding="utf-8")
+        head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.repo, text=True).strip()
+        review.write_text(f"{head} — независимая проверка", encoding="utf-8")
         record_step(self.workspace, "J", review, self.repo, self.base)
         result = next_stage(self.workspace, "package", self.repo, self.base)
         steps = json.loads((self.workspace / "steps.json").read_text(encoding="utf-8"))
-        self.assertTrue(all(step["status"] == "done" for step in steps))
+        self.assertEqual({"0", "A", "E", "J", "Z"}, {step["step"] for step in steps if step["status"] == "done"})
+        self.assertEqual({"B", "V", "G", "D"}, {step["step"] for step in steps if step["status"] == "pending"})
         orchestration = json.loads((self.workspace / "orchestration.json").read_text(encoding="utf-8"))
         self.assertEqual(1, len(orchestration["commits"]))
 
     def test_unrecorded_commit_is_blocked(self):
         repo = self.repo
+        for stage in ("init", "after-a", "after-e"):
+            next_stage(self.workspace, stage, repo, self.base)
         (repo / "other.py").write_text("print('bypass')\n", encoding="utf-8")
         subprocess.run(["git", "add", "other.py"], cwd=repo, check=True)
         subprocess.run(["git", "commit", "-qm", "Bypass"], cwd=repo, check=True)
-        for stage in ("init", "after-a", "after-e"):
-            next_stage(self.workspace, stage, repo, self.base)
         review = self.workspace / "review.md"
-        review.write_text("Независимая проверка", encoding="utf-8")
+        head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip()
+        review.write_text(f"{head} — независимая проверка", encoding="utf-8")
         record_step(self.workspace, "J", review, repo, self.base)
         result = next_stage(self.workspace, "package", repo, self.base)
         self.assertFalse(result["passed"])
         self.assertTrue(any("мимо оркестратора" in error for check in result["checks"] for error in check["errors"]))
 
     def test_summary_by_owner(self):
+        path = self.workspace / "conflicts.md"
+        path.write_text(path.read_text(encoding="utf-8").replace("Статус: разрешён", "Статус: открыт"), encoding="utf-8")
         self.assertIn("тест:", summary(self.workspace))
+
+    def test_two_commits_and_review_evidence_preserved(self):
+        for stage in ("init", "after-a"):
+            next_stage(self.workspace, stage, self.repo, self.base)
+        (self.repo / "main.py").write_text("print('tests')\n", encoding="utf-8")
+        subprocess.run(["git", "add", "main.py"], cwd=self.repo, check=True)
+        subprocess.run(["git", "commit", "-qm", "Tests"], cwd=self.repo, check=True)
+        (self.repo / "main.py").write_text("print('code')\n", encoding="utf-8")
+        subprocess.run(["git", "add", "main.py"], cwd=self.repo, check=True)
+        subprocess.run(["git", "commit", "-qm", "Code"], cwd=self.repo, check=True)
+        head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.repo, text=True).strip()
+        evidence = json.loads((self.workspace / "evidence.json").read_text(encoding="utf-8"))
+        evidence["green"][0]["sha"] = head
+        (self.workspace / "evidence.json").write_text(json.dumps(evidence), encoding="utf-8")
+        self.assertTrue(next_stage(self.workspace, "after-e", self.repo, self.base)["passed"])
+        head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.repo, text=True).strip()
+        review = self.workspace / "review.md"
+        review.write_text(f"{head} — проверка", encoding="utf-8")
+        record_step(self.workspace, "J", review, self.repo, self.base)
+        self.assertTrue(next_stage(self.workspace, "package", self.repo, self.base)["passed"])
+        steps = json.loads((self.workspace / "steps.json").read_text(encoding="utf-8"))
+        self.assertEqual("review.md", next(step for step in steps if step["step"] == "J")["evidence"])
+        self.assertEqual(3, len(json.loads((self.workspace / "orchestration.json").read_text(encoding="utf-8"))["commits"]))
+
+    def test_code_change_after_review_fails(self):
+        for stage in ("init", "after-a", "after-e"):
+            next_stage(self.workspace, stage, self.repo, self.base)
+        head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.repo, text=True).strip()
+        review = self.workspace / "review.md"
+        review.write_text(f"{head} — проверка", encoding="utf-8")
+        record_step(self.workspace, "J", review, self.repo, self.base)
+        (self.repo / "main.py").write_text("print('after review')\n", encoding="utf-8")
+        subprocess.run(["git", "add", "main.py"], cwd=self.repo, check=True)
+        subprocess.run(["git", "commit", "-qm", "After review"], cwd=self.repo, check=True)
+        result = next_stage(self.workspace, "package", self.repo, self.base)
+        self.assertTrue(any("повторная проверка" in error for check in result["checks"] for error in check["errors"]))
+
+    def test_holes_marks_step_zero(self):
+        record_holes(self.workspace)
+        self.assertTrue((self.workspace / "runs" / "holes.txt").is_file())
+        steps = json.loads((self.workspace / "steps.json").read_text(encoding="utf-8"))
+        self.assertEqual("done", next(step for step in steps if step["step"] == "0")["status"])
 
 
 if __name__ == "__main__":
