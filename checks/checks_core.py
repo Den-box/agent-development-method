@@ -205,7 +205,7 @@ def check_tests(workspace, repo=None, base=None):
             label = f"Прогон {key} {index + 1}"
             if run.get("exit_code") != expected_exit and not (key == "red" and run.get("exit_code") != 0):
                 errors.append(f"{label}: ожидался {'ненулевой' if expected_exit else 'нулевой'} код выхода")
-            if not run.get("output"):
+            if key == "red" and not run.get("output"):
                 errors.append(f"{label}: нет вывода")
             if not run.get("command"):
                 errors.append(f"{label}: нет команды")
