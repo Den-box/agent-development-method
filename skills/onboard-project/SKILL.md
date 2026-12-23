@@ -71,7 +71,7 @@ python3 checks/run.py next projects/<проект>/tasks/init/ --stage init --re
 | `mode.json` | `mode`, `mode_quote` и `storage_quote` — слова человека о режиме и хранении, `approved_by`, `approved_at`, `agent_terms`, `expected_author` — разрешённые имя и почта автора коммитов |
 | `environment.json` | `commands` — список `name`, `command`, `expected_exit`; `guard_command`, если среда что-то удаляет |
 | `storage.json` | `remote` — закрытое хранилище записей; без него — `decision` с цитатой, `approved_by` и `approved_at` |
-| `conflicts.md` | Карточки дыр, те же, что в `projects/<проект>/conflicts.md` |
+| `conflicts.md` | Журнал проекта `projects/<проект>/conflicts.md`, в `tasks/init/conflicts.md` карточки не копируй |
 
 Если человек решил работать без закрытого хранилища, запиши его решение в `storage.json`: `decision` — цитата, `approved_by` — кто, `approved_at` — когда. Пропуск проверки `--skip-check storage_init` для этого не нужен.
 

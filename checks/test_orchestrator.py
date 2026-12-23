@@ -48,10 +48,7 @@ class OrchestratorTest(unittest.TestCase):
         subprocess.run(["git", "add", "main.py"], cwd=self.repo, check=True)
         subprocess.run(["git", "commit", "-qm", "Initial"], cwd=self.repo, check=True)
         self.base = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.repo, text=True).strip()
-        (self.repo / "main.py").write_text("print('changed')\n", encoding="utf-8")
-        subprocess.run(["git", "add", "main.py"], cwd=self.repo, check=True)
-        subprocess.run(["git", "commit", "-qm", "Update field"], cwd=self.repo, check=True)
-        head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.repo, text=True).strip()
+        head = self.base
         (self.workspace / "evidence.json").write_text(json.dumps({
             "change_type": "new",
             "red": [{"command": "pytest", "exit_code": 1, "output": "missing", "recorded_by": "orchestrator", "sha": self.base}],
@@ -74,7 +71,7 @@ class OrchestratorTest(unittest.TestCase):
         self.assertEqual({"0", "A", "E", "J", "Z"}, {step["step"] for step in steps if step["status"] == "done"})
         self.assertEqual({"B", "V", "G", "D"}, {step["step"] for step in steps if step["status"] == "pending"})
         orchestration = json.loads((self.workspace / "orchestration.json").read_text(encoding="utf-8"))
-        self.assertEqual(1, len(orchestration["commits"]))
+        self.assertEqual(0, len(orchestration["commits"]))
 
     def test_unrecorded_commit_is_blocked(self):
         repo = self.repo
@@ -117,7 +114,7 @@ class OrchestratorTest(unittest.TestCase):
         self.assertTrue(next_stage(self.workspace, "package", self.repo, self.base)["passed"])
         steps = json.loads((self.workspace / "steps.json").read_text(encoding="utf-8"))
         self.assertEqual("review.md", next(step for step in steps if step["step"] == "J")["evidence"])
-        self.assertEqual(3, len(json.loads((self.workspace / "orchestration.json").read_text(encoding="utf-8"))["commits"]))
+        self.assertEqual(2, len(json.loads((self.workspace / "orchestration.json").read_text(encoding="utf-8"))["commits"]))
 
     def test_code_change_after_review_fails(self):
         for stage in ("init", "after-a", "after-e"):

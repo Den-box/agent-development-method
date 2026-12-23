@@ -11,6 +11,7 @@ from pathlib import Path
 
 from check_test_tree import compare_snapshot
 
+SENSITIVE_EXCLUDED_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"}
 AGENT_TERMS = re.compile(r"агент|методик|пакет|claude|gemini|codex|deepseek|kimi", re.IGNORECASE)
 SECRET_ASSIGNMENT = re.compile(r"(?i)(password|passwd|token|secret|api[_-]?key|private[_-]?key)\s*[:=]\s*([^\s#]+)")
 URI_SECRET = re.compile(r"(?i)\b[a-z][a-z0-9+.-]*://([^\s:/@]+):([^\s/@]+)@([^\s]+)")
@@ -79,6 +80,10 @@ def split_request(text):
 
 def load_json(path, default=None):
     return json.loads(Path(path).read_text(encoding="utf-8")) if Path(path).is_file() else default
+
+
+def full_sha(repo, sha):
+    return subprocess.check_output(["git", "-C", str(repo), "rev-parse", sha], encoding="utf-8", errors="replace").strip()
 
 
 def check_request(workspace, stage="package"):
@@ -187,8 +192,9 @@ def check_tests(workspace, repo=None, base=None):
         return []
     if not repo or not base:
         return ["Для сверки прогонов с коммитами нужны repo и base"]
+    base = full_sha(repo, base)
     errors = []
-    head = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
+    head = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], encoding="utf-8", errors="replace").strip()
     expected = {
         "red": (base, 1, "Нет красного результата на старом поведении"),
         "green": (head, 0, "Нет зелёного результата на текущем коммите"),
@@ -285,17 +291,23 @@ def history_sensitive_matches(log_text):
 
 def workspace_files(workspace):
     workspace = Path(workspace)
-    result = subprocess.run(["git", "-C", str(workspace), "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", "."], capture_output=True, text=True)
+    result = subprocess.run(["git", "-C", str(workspace), "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", "."], capture_output=True, encoding="utf-8", errors="replace")
+    found = False
     if result.returncode == 0:
         for name in result.stdout.split("\0"):
             if name:
                 path = workspace / name
-                if path.is_file():
+                relative = path.relative_to(workspace)
+                if path.is_file() and not any(part in SENSITIVE_EXCLUDED_DIRS for part in relative.parts):
+                    found = True
                     yield path
+    if found:
         return
     for path in sorted(workspace.rglob("*")):
-        if path.is_file() and ".git" not in path.parts:
-            yield path
+        if path.is_file():
+            relative = path.relative_to(workspace)
+            if not any(part in SENSITIVE_EXCLUDED_DIRS for part in relative.parts):
+                yield path
 
 
 def read_text(path):
@@ -308,6 +320,8 @@ def read_text(path):
 def check_sensitive(workspace, repo=None, base=None, history=False):
     findings = []
     workspace = Path(workspace)
+    if repo is None and history and (workspace / ".git").exists():
+        repo = workspace
     expected = load_json(workspace / "mode.json", {}).get("expected_author", {})
     allowed_email = expected.get("email")
     for path in workspace_files(workspace):
@@ -315,14 +329,14 @@ def check_sensitive(workspace, repo=None, base=None, history=False):
         if text is not None:
             findings.extend(sensitive_matches(text, str(path.relative_to(workspace)), allowed_email))
     if repo and base:
-        diff = subprocess.run(["git", "-C", str(repo), "diff", "--unified=0", f"{base}...HEAD"], capture_output=True, text=True, check=True).stdout
+        diff = subprocess.run(["git", "-C", str(repo), "diff", "--unified=0", f"{base}...HEAD"], capture_output=True, encoding="utf-8", errors="replace", check=True).stdout
         added = "\n".join(line[1:] for line in diff.splitlines() if line.startswith("+") and not line.startswith("+++"))
         findings.extend(sensitive_matches(added, "diff"))
     if repo and history:
-        log = subprocess.run(["git", "-C", str(repo), "log", "-p", "--all"], capture_output=True, text=True, check=True).stdout
+        log = subprocess.run(["git", "-C", str(repo), "log", "-p", "--all"], capture_output=True, encoding="utf-8", errors="replace", check=True).stdout
         findings.extend(history_sensitive_matches(log))
     if shutil.which("gitleaks"):
-        result = subprocess.run(["gitleaks", "detect", "--no-git", "-s", str(workspace)], capture_output=True, text=True)
+        result = subprocess.run(["gitleaks", "detect", "--no-git", "-s", str(workspace)], capture_output=True, encoding="utf-8", errors="replace")
         if result.returncode != 0:
             findings.append("gitleaks: обнаружены потенциальные секреты")
     return list(dict.fromkeys(findings))
@@ -340,26 +354,26 @@ def check_invisible(workspace, repo=None, base=None):
         return []
     workspace = Path(workspace)
     errors = []
-    branch = subprocess.run(["git", "-C", str(repo), "branch", "--show-current"], capture_output=True, text=True, check=True).stdout.strip()
+    branch = subprocess.run(["git", "-C", str(repo), "branch", "--show-current"], capture_output=True, encoding="utf-8", errors="replace", check=True).stdout.strip()
     pattern = agent_pattern(workspace)
     if pattern.search(branch):
         errors.append("Ветка содержит признак агента")
-    commits = subprocess.run(["git", "-C", str(repo), "log", "--format=%B", f"{base}..HEAD"], capture_output=True, text=True, check=True).stdout
+    commits = subprocess.run(["git", "-C", str(repo), "log", "--format=%B", f"{base}..HEAD"], capture_output=True, encoding="utf-8", errors="replace", check=True).stdout
     if pattern.search(commits):
         errors.append("Коммит содержит признак агента")
     mode = load_json(workspace / "mode.json", {})
     expected = mode.get("expected_author")
     if expected:
-        authors = subprocess.run(["git", "-C", str(repo), "log", "--format=%an|%ae", f"{base}..HEAD"], capture_output=True, text=True, check=True).stdout.splitlines()
+        authors = subprocess.run(["git", "-C", str(repo), "log", "--format=%an|%ae", f"{base}..HEAD"], capture_output=True, encoding="utf-8", errors="replace", check=True).stdout.splitlines()
         expected_pair = f"{expected.get('name')}|{expected.get('email')}"
         if any(author != expected_pair for author in authors):
             errors.append("Автор коммита не совпадает с разрешённым")
-    changed = subprocess.run(["git", "-C", str(repo), "diff", "--name-only", f"{base}...HEAD"], capture_output=True, text=True, check=True).stdout.splitlines()
+    changed = subprocess.run(["git", "-C", str(repo), "diff", "--name-only", f"{base}...HEAD"], capture_output=True, encoding="utf-8", errors="replace", check=True).stdout.splitlines()
     if mode.get("mode", "closed") == "closed":
         forbidden = [path for path in changed if path == "AGENTS.md" or path in {"CLAUDE.md", "GEMINI.md"} or path.startswith(("method/", "projects/"))]
         if forbidden:
             errors.append(f"Файлы методики в проекте: {forbidden}")
-    diff = subprocess.run(["git", "-C", str(repo), "diff", "--unified=0", f"{base}...HEAD"], capture_output=True, text=True, check=True).stdout
+    diff = subprocess.run(["git", "-C", str(repo), "diff", "--unified=0", f"{base}...HEAD"], capture_output=True, encoding="utf-8", errors="replace", check=True).stdout
     added = "\n".join(line[1:] for line in diff.splitlines() if line.startswith("+") and not line.startswith("+++"))
     if pattern.search(added):
         errors.append("Diff содержит признак агента")
@@ -427,6 +441,12 @@ def check_conflicts(workspace, stage="package"):
     if not cards and stage == "init":
         return ["В conflicts.md нет карточек дыр"]
     errors = []
+    seen = set()
+    for heading, _ in cards:
+        identifier = heading.split(".", 1)[0]
+        if identifier in seen:
+            errors.append(f"Номер карточки повторяется: {identifier}")
+        seen.add(identifier)
     required = ("Тип", "Критичность", "Дата открытия", "Владелец", "Следующий шаг", "Срок", "Статус", "Решение")
     for heading, body in cards:
         for field in required:
@@ -483,6 +503,12 @@ def check_impact(workspace, repo=None, base=None):
         doc = answer.get("doc")
         hole = answer.get("hole")
         if doc:
+            allowed_names = [part.strip() for part in document.split(",")]
+            service_files = {"conflicts.md", "AGENTS.md", "steps.json", "impact.json", "mode.json", "evidence.json", "orchestration.json", "request.txt", "requirements.json", "package.md", "checks.json", "storage.json", "environment.json", "test-manifest.json"}
+            if question != "4" and Path(doc).name not in allowed_names:
+                errors.append(f"Вопрос {question}: {doc} не относится к документам слоя: {document}")
+            elif question == "4" and Path(doc).name in service_files:
+                errors.append(f"Вопрос {question}: {doc} — служебный файл, а не контракт")
             doc_path = (project_root(workspace) / doc).resolve()
             try:
                 doc_path.relative_to(project_root(workspace).resolve())
@@ -500,12 +526,12 @@ def check_impact(workspace, repo=None, base=None):
                 if not re.search(r"(?m)^Чем закрыть:\s*\S+", body):
                     errors.append(f"{hole}: нет поля «Чем закрыть»")
                 solution = re.search(r"(?m)^Решение:\s*(.+)$", body)
-                if not solution or not any(choice in solution.group(1) for choice in ("закрыть сейчас", "записать", "принять")):
-                    errors.append(f"{hole}: нужно решение человека — закрыть сейчас, записать или принять")
+                if not solution or not solution.group(1).strip().lower().startswith(("закрыть сейчас", "записать", "принять")):
+                    errors.append(f"{hole}: решение должно начинаться со слов закрыть сейчас, записать или принять")
         else:
             errors.append(f"Вопрос {question}: укажи doc или hole; документ: {document}; скилл: {skill}")
     if repo and base:
-        changed = subprocess.run(["git", "-C", str(repo), "diff", "--name-only", f"{base}...HEAD"], capture_output=True, text=True, check=True).stdout.splitlines()
+        changed = subprocess.run(["git", "-C", str(repo), "diff", "--name-only", f"{base}...HEAD"], capture_output=True, encoding="utf-8", errors="replace", check=True).stdout.splitlines()
         allowed = set(impact.get("files", []))
         for path in changed:
             if path not in allowed:
@@ -540,7 +566,7 @@ def check_project_map(workspace):
     cards = [card for text in conflict_texts(workspace) for card in conflict_cards(text)]
     required = ("business-analysis.md", "vision.md", "product.md", "design.md", "spec.md", "Контракт", "architecture.md")
     for document in required:
-        row = next((line for line in lines if line.startswith("|") and document.lower() in line.lower()), None)
+        row = next((line for line in lines if line.startswith("|") and len(line.strip().strip("|").split("|")) >= 3 and line.strip().strip("|").split("|")[0].strip().lower() == document.lower()), None)
         if not row:
             errors.append(f"В карте документов нет строки {document}")
             continue
@@ -549,9 +575,9 @@ def check_project_map(workspace):
             errors.append(f"{document}: статус должен быть создан, дыра, отключён или нет ответа")
             continue
         if columns[2] in {"дыра", "нет ответа"}:
-            matching = [body for heading, body in cards if document.lower() in heading.lower()]
+            matching = [body for heading, body in cards if document.lower() in (heading + body).lower()]
             if not matching:
-                errors.append(f"{document}: нужна карточка дыры")
+                errors.append(f"{document}: нужна карточка с именем документа в заголовке или тексте")
             elif not re.search(r"(?m)^Чем закрыть:\s*\S+", matching[0]):
                 errors.append(f"{document}: в карточке нет «Чем закрыть»")
     for number in range(1, 12):
@@ -586,11 +612,11 @@ def check_environment_init(workspace, repo=None):
         errors.append("Для cleanup нет сторожа тестовой среды")
     if repo:
         if environment.get("guard_command"):
-            guard = subprocess.run(environment["guard_command"], cwd=repo, shell=True, capture_output=True, text=True)
+            guard = subprocess.run(environment["guard_command"], cwd=repo, shell=True, capture_output=True, encoding="utf-8", errors="replace")
             if guard.returncode != 0:
                 errors.append("Сторож тестовой среды не подтвердил среду")
         for item in commands:
-            result = subprocess.run(item.get("command", ""), cwd=repo, shell=True, capture_output=True, text=True)
+            result = subprocess.run(item.get("command", ""), cwd=repo, shell=True, capture_output=True, encoding="utf-8", errors="replace")
             expected = item.get("expected_exit", 0)
             if result.returncode != expected:
                 errors.append(f"Команда {item.get('name')} завершилась кодом {result.returncode}")
@@ -605,7 +631,7 @@ def check_storage_init(workspace, repo=None):
         if not repo:
             return []
         with tempfile.TemporaryDirectory() as tmp:
-            result = subprocess.run(["git", "clone", "--no-checkout", storage["remote"], tmp], capture_output=True, text=True)
+            result = subprocess.run(["git", "clone", "--no-checkout", storage["remote"], tmp], capture_output=True, encoding="utf-8", errors="replace")
             if result.returncode != 0:
                 return ["Пробный clone хранилища записей не прошёл"]
         return []
@@ -622,12 +648,12 @@ def check_worktree(workspace, repo=None, base=None):
     orchestration = load_json(workspace / "orchestration.json")
     if orchestration is None:
         return ["Нет orchestration.json с записями переходов"]
-    commits = subprocess.run(["git", "-C", str(repo), "rev-list", "--ancestry-path", f"{base}..HEAD"], capture_output=True, text=True, check=True).stdout.splitlines()
+    commits = subprocess.run(["git", "-C", str(repo), "rev-list", "--ancestry-path", f"{base}..HEAD"], capture_output=True, encoding="utf-8", errors="replace", check=True).stdout.splitlines()
     recorded = set(orchestration.get("commits", []))
     errors = [f"Коммит мимо оркестратора: {sha}" for sha in commits if sha not in recorded]
     impact = load_json(workspace / "impact.json", {})
     allowed = set(impact.get("files", []))
-    status = subprocess.run(["git", "-C", str(repo), "status", "--porcelain"], capture_output=True, text=True, check=True).stdout.splitlines()
+    status = subprocess.run(["git", "-C", str(repo), "status", "--porcelain"], capture_output=True, encoding="utf-8", errors="replace", check=True).stdout.splitlines()
     for line in status:
         path = line[3:]
         if path not in allowed:
@@ -642,7 +668,7 @@ def check_review_current(workspace, repo):
     review = next((step for step in steps if step.get("step") == "J"), None)
     if not review or review.get("status") != "done":
         return []
-    head = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
+    head = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], encoding="utf-8", errors="replace").strip()
     if review.get("sha") != head:
         return ["Нужна повторная проверка изменений: ревью записано на другой коммит"]
     return []
@@ -662,6 +688,17 @@ def write_junit(workspace, result):
     ET.ElementTree(suite).write(runs / f"{result['stage']}.xml", encoding="utf-8", xml_declaration=True)
 
 
+def check_code_before_a(workspace, repo, base):
+    if not repo or not base:
+        return []
+    steps = load_json(Path(workspace) / "steps.json", [])
+    step_a = next((step for step in steps if step.get("step") == "A"), None)
+    if step_a and step_a.get("status") == "done":
+        return []
+    commits = subprocess.check_output(["git", "-C", str(repo), "rev-list", "--ancestry-path", f"{base}..HEAD"], encoding="utf-8", errors="replace").splitlines()
+    return ["Код уже написан до шага А: сначала запрос, критерии и holes"] if commits else []
+
+
 def run_checks(workspace, stage="package", repo=None, base=None, history=False, skip=None, attempt=1, approved_by=None, approved_at=None, skip_reason=None):
     if attempt not in {1, 2, 3}:
         raise ValueError("attempt должен быть 1, 2 или 3")
@@ -671,12 +708,16 @@ def run_checks(workspace, stage="package", repo=None, base=None, history=False, 
         checks["request"] = check_request(workspace, stage)
         checks["work_mode"] = check_work_mode(workspace)
         checks["impact"] = check_impact(workspace, repo if stage == "after-e" else None, base if stage == "after-e" else None)
+    if stage == "after-a":
+        checks["code_before_a"] = check_code_before_a(workspace, repo, base)
     if stage in {"after-e", "package"}:
         checks["tests"] = check_tests(workspace, repo, base)
     if stage != "init":
         checks["steps"] = check_steps(workspace, stage)
-    sensitive_findings = check_sensitive(workspace, repo, base, history)
-    checks["sensitive"] = [] if stage == "init" else sensitive_findings
+    workspace_findings = check_sensitive(workspace)
+    project_findings = check_sensitive(repo, repo, base, history) if repo else []
+    sensitive_findings = workspace_findings + project_findings
+    checks["sensitive"] = workspace_findings if stage == "init" else sensitive_findings
     if stage in {"after-e", "package", "init"}:
         checks["invisible"] = check_invisible(workspace, repo, base)
     if stage in {"after-a", "package", "init"}:
@@ -712,8 +753,8 @@ def run_checks(workspace, stage="package", repo=None, base=None, history=False, 
     }
     if skip:
         result["approval"] = {"approved_by": approved_by, "approved_at": approved_at, "reason": skip_reason}
-    if stage == "init" and sensitive_findings:
-        result["warnings"] = sensitive_findings
+    if stage == "init" and project_findings:
+        result["warnings"] = project_findings
     output = workspace / "checks.json"
     output.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     write_junit(workspace, result)

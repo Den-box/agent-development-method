@@ -59,12 +59,12 @@ def next_stage(workspace, stage, repo=None, base=None, skip=None, attempt=1, app
             step["exit_code"] = 0
             step["command"] = f"checks/run.py next --stage {stage}"
             if repo and base:
-                step["sha"] = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
+                step["sha"] = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], encoding="utf-8", errors="replace").strip()
     write_json(steps_path, steps)
     orchestration_path = workspace / "orchestration.json"
     orchestration = json.loads(orchestration_path.read_text(encoding="utf-8"))
     if repo and base:
-        commits = subprocess.check_output(["git", "-C", str(repo), "rev-list", "--ancestry-path", f"{base}..HEAD"], text=True).splitlines()
+        commits = subprocess.check_output(["git", "-C", str(repo), "rev-list", "--ancestry-path", f"{base}..HEAD"], encoding="utf-8", errors="replace").splitlines()
         for sha in commits:
             if sha not in orchestration["commits"]:
                 orchestration["commits"].append(sha)
@@ -87,7 +87,7 @@ def record_step(workspace, step_id, evidence, repo=None, base=None):
     if step_id == "J":
         if not repo:
             raise ValueError("Для ревью нужен repo и сверка с HEAD")
-        head = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
+        head = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], encoding="utf-8", errors="replace").strip()
         first_line = evidence_path.read_text(encoding="utf-8").splitlines()[0]
         match = re.search(r"\b[0-9a-f]{7,40}\b", first_line)
         if not match or not head.startswith(match.group(0)):
@@ -100,7 +100,7 @@ def record_step(workspace, step_id, evidence, repo=None, base=None):
             step["evidence"] = str(relative)
             step["command"] = "independent-review"
             if repo and base:
-                step["sha"] = head or subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
+                step["sha"] = head or subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], encoding="utf-8", errors="replace").strip()
             break
     else:
         raise ValueError(f"Неизвестный шаг: {step_id}")

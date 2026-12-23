@@ -72,6 +72,8 @@ def main():
     for check_result in result["checks"]:
         for error in check_result["errors"]:
             print(f"{check_result['name']}: {error}")
+    for warning in result.get("warnings", []):
+        print(f"warning: {warning}")
     print("Проверки пройдены" if result["passed"] else "Есть непройденные проверки")
     return 0 if result["passed"] else 1
 

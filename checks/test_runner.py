@@ -14,25 +14,28 @@ def sanitize(output, paths):
     return output
 
 
-def run_tests(repo, base_sha, tests, command, change_type="new", result_key="red", evidence=None):
+def run_tests(repo, base_sha, tests, command, change_type=None, result_key="red", evidence=None):
     repo = Path(repo).resolve()
     tests = Path(tests).resolve()
+    base_sha = subprocess.check_output(["git", "-C", str(repo), "rev-parse", base_sha], encoding="utf-8", errors="replace").strip()
     if not (repo / ".git").exists():
         raise ValueError("repo должен быть git-репозиторием")
     if not tests.is_dir():
         raise ValueError("Каталог тестов не найден")
     with tempfile.TemporaryDirectory() as tmp:
-        subprocess.run(["git", "-C", str(repo), "worktree", "add", "--detach", tmp, base_sha], check=True, capture_output=True, text=True)
+        subprocess.run(["git", "-C", str(repo), "worktree", "add", "--detach", tmp, base_sha], check=True, capture_output=True, encoding="utf-8", errors="replace")
         destination = Path(tmp) / "acceptance_tests"
         shutil.copytree(tests, destination)
-        result = subprocess.run(command, cwd=tmp, shell=True, capture_output=True, text=True)
-        subprocess.run(["git", "-C", str(repo), "worktree", "remove", "--force", tmp], capture_output=True, text=True)
-    evidence = evidence or {"change_type": change_type, "red": [], "green": [], "before": [], "after": []}
-    evidence.setdefault("change_type", change_type)
+        result = subprocess.run(command, cwd=tmp, shell=True, capture_output=True, encoding="utf-8", errors="replace")
+        subprocess.run(["git", "-C", str(repo), "worktree", "remove", "--force", tmp], capture_output=True, encoding="utf-8", errors="replace")
+    evidence = evidence or {"change_type": change_type or "new", "red": [], "green": [], "before": [], "after": []}
+    if change_type:
+        evidence["change_type"] = change_type
     evidence.setdefault("red", [])
     evidence.setdefault("green", [])
     evidence.setdefault("before", [])
     evidence.setdefault("after", [])
+    evidence[result_key] = [run for run in evidence[result_key] if run.get("command") != command]
     evidence[result_key].append({
         "command": command,
         "exit_code": result.returncode,
@@ -49,7 +52,7 @@ def main():
     parser.add_argument("--base", required=True)
     parser.add_argument("--tests", required=True, type=Path)
     parser.add_argument("--command", required=True)
-    parser.add_argument("--change-type", default="new", choices=("new", "defect", "refactoring", "dependency", "documentation"))
+    parser.add_argument("--change-type", choices=("new", "defect", "refactoring", "dependency", "documentation"))
     parser.add_argument("--result", default="red", choices=("red", "green", "before", "after"))
     parser.add_argument("--out", required=True, type=Path)
     args = parser.parse_args()

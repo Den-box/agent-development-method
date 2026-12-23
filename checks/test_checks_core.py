@@ -198,6 +198,15 @@ class ChecksTest(unittest.TestCase):
             findings = check_sensitive(self.workspace, self.repo, self.base)
         self.assertTrue(any("diff" in finding for finding in findings))
 
+    def test_sensitive_skips_venv_and_node_modules(self):
+        venv = self.workspace / ".venv" / "pkg.py"
+        venv.parent.mkdir(parents=True)
+        venv.write_text("password='secret123'\n", encoding="utf-8")
+        modules = self.workspace / "node_modules" / "index.json"
+        modules.parent.mkdir(parents=True)
+        modules.write_text('{"token": "abc123"}\n', encoding="utf-8")
+        self.assertEqual([], check_sensitive(self.workspace))
+
     def test_sensitive_does_not_flag_git_sha(self):
         head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.repo, text=True).strip()
         (self.workspace / "evidence.json").write_text(json.dumps({"red": [{"sha": self.base}], "green": [{"sha": head}]}), encoding="utf-8")

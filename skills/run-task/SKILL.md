@@ -80,6 +80,8 @@ python3 checks/run.py next projects/<проект>/tasks/<задача>/ --stage
 
 Закончи шаг проверкой:
 
+Команды `red`/`before` и `green`/`after` для доказательств — в [pipelines/change.md](../../pipelines/change.md), шаги Г и Е.
+
 ```bash
 python3 checks/run.py next projects/<проект>/tasks/<задача>/ --stage after-e --repo <репозиторий> --base <SHA>
 ```
