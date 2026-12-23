@@ -450,10 +450,15 @@ def layer_disabled(workspace, document):
     agents = project_root(workspace) / "AGENTS.md"
     if not agents.is_file():
         return False
+    documents = [part.strip().lower() for part in document.split(",")]
+    statuses = []
     for line in agents.read_text(encoding="utf-8").splitlines():
-        if line.startswith("|") and document.lower() in line.lower():
-            return "отключён" in line.lower()
-    return False
+        if not line.startswith("|"):
+            continue
+        columns = [column.strip() for column in line.strip().strip("|").split("|")]
+        if len(columns) >= 3 and columns[0].lower() in documents:
+            statuses.append(columns[2].lower())
+    return bool(statuses) and all(status == "отключён" for status in statuses)
 
 
 def check_impact(workspace, repo=None, base=None):

@@ -223,6 +223,16 @@ class ChecksTest(unittest.TestCase):
         impact["answers"][2]["doc"] = "spec.md"
         (self.workspace / "impact.json").write_text(json.dumps(impact), encoding="utf-8")
         self.assertEqual([], check_impact(self.workspace))
+        del impact["answers"][2]["doc"]
+        impact["answers"][2]["hole"] = "К-7"
+        (self.workspace / "impact.json").write_text(json.dumps(impact), encoding="utf-8")
+        (self.workspace / "conflicts.md").write_text(
+            "# Дыры\n\n## К-7. Нет правил\nТип: дыра\nКритичность: обычная\nДата открытия: 2026-12-23\nВладелец: тест\nСледующий шаг: закрыть\nСрок: 2026-12-31\nСтатус: открыт\nРешение: принять\nЧем закрыть: system-analysis\n",
+            encoding="utf-8",
+        )
+        self.assertEqual([], check_impact(self.workspace))
+        (self.workspace / "AGENTS.md").write_text("| product.md | нет | отключён | — | — |\n| spec.md | нет | отключён | — | — |\n", encoding="utf-8")
+        self.assertEqual([], check_impact(self.workspace))
         scale = (Path(__file__).resolve().parents[1] / "skills" / "scale" / "SKILL.md").read_text(encoding="utf-8")
         rows = re.findall(r"^\s*\| (\d)\. [^|]+ \| (.+) \| (.+) \|$", scale, re.M)
         actual = {number: (doc.replace("`", "").strip(), skill.replace("`", "").strip()) for number, doc, skill in rows}
