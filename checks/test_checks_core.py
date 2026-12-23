@@ -198,6 +198,11 @@ class ChecksTest(unittest.TestCase):
             findings = check_sensitive(self.workspace, self.repo, self.base)
         self.assertTrue(any("diff" in finding for finding in findings))
 
+    def test_sensitive_does_not_flag_git_sha(self):
+        head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.repo, text=True).strip()
+        (self.workspace / "evidence.json").write_text(json.dumps({"red": [{"sha": self.base}], "green": [{"sha": head}]}), encoding="utf-8")
+        self.assertFalse(any("карта" in finding or "ИНН" in finding or "СНИЛС" in finding for finding in check_sensitive(self.workspace)))
+
     def test_expected_author_email_only_exempt_in_workspace(self):
         (self.workspace / "mode.json").write_text(json.dumps({"expected_author": {"email": "dev@example.test"}}), encoding="utf-8")
         (self.workspace / "contacts.txt").write_text("dev@example.test\nother@example.test\n", encoding="utf-8")

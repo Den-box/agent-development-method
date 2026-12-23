@@ -27,9 +27,9 @@ SCALE_LAYERS = {
 EMAIL = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 PEM = re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----")
 PHONE = re.compile(r"(?<!\d)(?:\+7|8)[\s(]?\d{3}[)\s-]?\d{3}[\s-]?\d{2}[\s-]?\d{2}(?!\d)")
-CARD = re.compile(r"(?<!\d)(?:\d[ -]?){13,19}(?!\d)")
-INN = re.compile(r"(?<!\d)\d{10}(?!\d)|(?<!\d)\d{12}(?!\d)")
-SNILS = re.compile(r"(?<!\d)\d{3}[\s-]?\d{3}[\s-]?\d{3}[\s-]?\d{2}(?!\d)")
+CARD = re.compile(r"(?<![A-Za-z0-9])(?:\d[ -]?){13,19}(?![A-Za-z0-9])")
+INN = re.compile(r"(?<![A-Za-z0-9])\d{10}(?![A-Za-z0-9])|(?<![A-Za-z0-9])\d{12}(?![A-Za-z0-9])")
+SNILS = re.compile(r"(?<![A-Za-z0-9])\d{3}[\s-]?\d{3}[\s-]?\d{3}[\s-]?\d{2}(?![A-Za-z0-9])")
 QUESTION_IDS = [str(index) for index in range(1, 9)]
 STAGE_STEPS = {
     "after-a": ["0"],
