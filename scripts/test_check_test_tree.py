@@ -39,6 +39,29 @@ class TestTreeTest(unittest.TestCase):
         (cache / "ignored.pyc").write_bytes(b"cache")
         self.assertFalse(any(compare_snapshot(self.root, self.manifest).values()))
 
+    def test_build_artifacts_are_ignored(self):
+        artifacts = (
+            ("bin", "Debug", "tests.dll"),
+            ("obj", "Debug", "tests.pdb"),
+            ("target", "classes", "Tests.class"),
+            ("dist", "bundle.js"),
+            ("build", "output.txt"),
+            ("node_modules", "pkg", "index.js"),
+            (".venv", "lib", "site.py"),
+        )
+        for parts in artifacts:
+            directory = self.root.joinpath(*parts[:-1])
+            directory.mkdir(parents=True, exist_ok=True)
+            (directory / parts[-1]).write_bytes(b"artifact")
+        self.assertFalse(any(compare_snapshot(self.root, self.manifest).values()))
+
+    def test_build_artifacts_do_not_leak_into_manifest(self):
+        nested = self.root / "bin" / "Debug"
+        nested.mkdir(parents=True)
+        (nested / "tests.dll").write_bytes(b"artifact")
+        write_snapshot(self.root, self.manifest)
+        self.assertFalse(any(compare_snapshot(self.root, self.manifest).values()))
+
     def test_manifest_inside_tree_is_ignored(self):
         manifest = self.root / "manifest.json"
         write_snapshot(self.root, manifest)

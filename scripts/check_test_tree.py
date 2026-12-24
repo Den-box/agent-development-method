@@ -4,7 +4,20 @@ import hashlib
 import json
 from pathlib import Path
 
-EXCLUDED_DIRS = {".git", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"}
+EXCLUDED_DIRS = {
+    ".git",
+    "__pycache__",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+    "bin",
+    "obj",
+    "target",
+    "dist",
+    "build",
+    "node_modules",
+    ".venv",
+}
 
 
 def file_hash(path):
