@@ -207,6 +207,42 @@ class ChecksTest(unittest.TestCase):
         modules.write_text('{"token": "abc123"}\n', encoding="utf-8")
         self.assertEqual([], check_sensitive(self.workspace))
 
+    def test_history_without_git_root_is_an_error(self):
+        (self.repo / "nested").mkdir()
+        for folder in (self.workspace, self.repo / "nested"):
+            with self.subTest(folder=folder.name), self.assertRaisesRegex(ValueError, "история не проверена"):
+                check_sensitive(folder, history=True)
+        with self.assertRaisesRegex(ValueError, "история не проверена"):
+            check_sensitive(self.workspace, repo=self.workspace, history=True)
+
+    def test_history_reads_commit_messages_but_not_signatures(self):
+        def commit(message):
+            subprocess.run(["git", "commit", "-q", "--allow-empty", "-m", message], cwd=self.repo, check=True)
+
+        commit("Update\n\nCo-authored-by: Colleague <colleague@example.test>")
+        self.assertEqual([], check_sensitive(self.repo, history=True))
+        commit("Rotate\n\npassword=hidden_value_1")
+        findings = check_sensitive(self.repo, history=True)
+        self.assertEqual(1, len(findings))
+        self.assertIn("текст коммита", findings[0])
+        self.assertNotIn("hidden_value_1", findings[0])
+
+    def test_gitleaks_checks_files_and_history(self):
+        commands = []
+        real_run = subprocess.run
+
+        def run(command, *args, **kwargs):
+            if command[0] != "gitleaks":
+                return real_run(command, *args, **kwargs)
+            commands.append(command)
+            return subprocess.CompletedProcess(command, 0 if "--no-git" in command else 1)
+
+        with mock.patch("checks_core.shutil.which", return_value="gitleaks"), mock.patch("checks_core.subprocess.run", side_effect=run):
+            self.assertEqual([], check_sensitive(self.repo))
+            findings = check_sensitive(self.repo, history=True)
+        self.assertEqual(["gitleaks: история Git не прошла проверку"], findings)
+        self.assertEqual([True, False, True], ["--no-git" in command for command in commands])
+
     def test_sensitive_does_not_flag_git_sha(self):
         head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.repo, text=True).strip()
         (self.workspace / "evidence.json").write_text(json.dumps({"red": [{"sha": self.base}], "green": [{"sha": head}]}), encoding="utf-8")

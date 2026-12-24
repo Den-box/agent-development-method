@@ -14,6 +14,7 @@ from check_test_tree import compare_snapshot
 SENSITIVE_EXCLUDED_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"}
 AGENT_TERMS = re.compile(r"агент|методик|пакет|claude|gemini|codex|deepseek|kimi", re.IGNORECASE)
 SECRET_ASSIGNMENT = re.compile(r"(?i)(password|passwd|token|secret|api[_-]?key|private[_-]?key)\s*[:=]\s*([^\s#]+)")
+TRAILER = re.compile(r"(?i)[a-z]+(?:-[a-z]+)*-by:\s")
 URI_SECRET = re.compile(r"(?i)\b[a-z][a-z0-9+.-]*://([^\s:/@]+):([^\s/@]+)@([^\s]+)")
 SCALE_LAYERS = {
     "1": ("business-analysis.md, product.md", "business-analysis, product-analysis"),
@@ -275,6 +276,7 @@ def sensitive_matches(text, path="<text>", allowed_email=None):
 
 
 def history_sensitive_matches(log_text):
+    """Проверяет добавленные строки и тексты коммитов; авторы и подписи вида «…-by:» — не утечка."""
     findings = []
     commit = ""
     path = ""
@@ -286,6 +288,8 @@ def history_sensitive_matches(log_text):
             path = line.split(" b/")[-1]
         elif line.startswith("+") and not line.startswith("+++"):
             findings.extend(sensitive_matches(line[1:], f"{commit}:{path}"))
+        elif not path and line.startswith("    ") and not TRAILER.match(line.strip()):
+            findings.extend(sensitive_matches(line.strip(), f"{commit}:текст коммита"))
     return findings
 
 
@@ -320,7 +324,9 @@ def read_text(path):
 def check_sensitive(workspace, repo=None, base=None, history=False, include_workspace=True):
     findings = []
     workspace = Path(workspace)
-    if repo is None and history and (workspace / ".git").exists():
+    if repo is None and history:
+        if not (workspace / ".git").exists():
+            raise ValueError(f"история не проверена: {workspace} — не корень git-репозитория; передай корень или --repo")
         repo = workspace
     expected = load_json(workspace / "mode.json", {}).get("expected_author", {})
     allowed_email = expected.get("email")
@@ -334,8 +340,14 @@ def check_sensitive(workspace, repo=None, base=None, history=False, include_work
         added = "\n".join(line[1:] for line in diff.splitlines() if line.startswith("+") and not line.startswith("+++"))
         findings.extend(sensitive_matches(added, "diff"))
     if repo and history:
-        log = subprocess.run(["git", "-C", str(repo), "log", "-p", "--all"], capture_output=True, encoding="utf-8", errors="replace", check=True).stdout
-        findings.extend(history_sensitive_matches(log))
+        log = subprocess.run(["git", "-C", str(repo), "log", "-p", "--all"], capture_output=True, encoding="utf-8", errors="replace")
+        if log.returncode != 0:
+            raise ValueError(f"история не проверена: git не прочитал {repo}")
+        findings.extend(history_sensitive_matches(log.stdout))
+        if shutil.which("gitleaks"):
+            result = subprocess.run(["gitleaks", "detect", "-s", str(repo), "--log-opts=--all"], capture_output=True, encoding="utf-8", errors="replace")
+            if result.returncode != 0:
+                findings.append("gitleaks: история Git не прошла проверку")
     if include_workspace and shutil.which("gitleaks"):
         result = subprocess.run(["gitleaks", "detect", "--no-git", "-s", str(workspace)], capture_output=True, encoding="utf-8", errors="replace")
         if result.returncode != 0:
