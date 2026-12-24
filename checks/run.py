@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 import argparse
+import subprocess
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from checks_core import run_checks
-from orchestrator import next_stage, record_step, scaffold, summary
+from orchestrator import next_stage, record_step, record_holes, scaffold
 
-CHECK_NAMES = ("request", "tests", "steps", "sensitive", "invisible", "agents", "conflicts", "impact", "worktree", "environment_init", "storage_init", "work_mode")
+CHECK_NAMES = ("request", "tests", "steps", "sensitive", "invisible", "agents", "conflicts", "impact", "worktree", "environment_init", "storage_init", "work_mode", "code_before_a", "review_head", "package_impact", "project_map")
 
 
 def common(parser):
@@ -53,9 +55,9 @@ def main():
             print(f"Рабочая папка создана: {workspace}")
             return 0
         if args.command == "next":
-            result = next_stage(args.workspace, args.stage, args.repo, args.base, args.skip_check, args.attempt, args.approved_by, args.approved_at, args.skip_reason)
+            result = next_stage(args.workspace, args.stage, args.repo, args.base, args.skip_check, args.attempt, args.approved_by, args.approved_at, args.skip_reason, history=args.history)
         elif args.command == "holes":
-            print(summary(args.workspace))
+            print(record_holes(args.workspace))
             return 0
         elif args.command == "record-step":
             record_step(args.workspace, args.step, args.evidence, args.repo, args.base)
@@ -65,12 +67,17 @@ def main():
             result = run_checks(args.workspace, "package", args.repo, args.base, args.history, args.skip_check, args.attempt, args.approved_by, args.approved_at, args.skip_reason)
         else:
             result = run_checks(args.workspace, args.stage, args.repo, args.base, args.history, args.skip_check, args.attempt, args.approved_by, args.approved_at, args.skip_reason)
+    except subprocess.CalledProcessError as error:
+        print(f"Ошибка проверки: не удалось прочитать Git или выполнить проверку; проверьте --repo и --base")
+        return 2
     except (OSError, ValueError) as error:
         print(f"Ошибка проверки: {error}")
         return 2
     for check_result in result["checks"]:
         for error in check_result["errors"]:
             print(f"{check_result['name']}: {error}")
+    for warning in result.get("warnings", []):
+        print(f"warning: {warning}")
     print("Проверки пройдены" if result["passed"] else "Есть непройденные проверки")
     return 0 if result["passed"] else 1
 
