@@ -14,7 +14,7 @@ def sanitize(output, paths):
     return output
 
 
-def run_tests(repo, base_sha, tests, command, change_type=None, result_key="red", evidence=None):
+def run_tests(repo, base_sha, tests, command, change_type=None, result_key="red", evidence=None, reset=False):
     repo = Path(repo).resolve()
     tests = Path(tests).resolve()
     base_sha = subprocess.check_output(["git", "-C", str(repo), "rev-parse", base_sha], encoding="utf-8", errors="replace").strip()
@@ -35,7 +35,10 @@ def run_tests(repo, base_sha, tests, command, change_type=None, result_key="red"
     evidence.setdefault("green", [])
     evidence.setdefault("before", [])
     evidence.setdefault("after", [])
-    evidence[result_key] = [run for run in evidence[result_key] if run.get("command") != command]
+    if reset:
+        evidence[result_key] = []
+    else:
+        evidence[result_key] = [run for run in evidence[result_key] if run.get("command") != command]
     evidence[result_key].append({
         "command": command,
         "exit_code": result.returncode,
@@ -54,11 +57,12 @@ def main():
     parser.add_argument("--command", required=True)
     parser.add_argument("--change-type", choices=("new", "defect", "refactoring", "dependency", "documentation"))
     parser.add_argument("--result", default="red", choices=("red", "green", "before", "after"))
+    parser.add_argument("--reset", action="store_true")
     parser.add_argument("--out", required=True, type=Path)
     args = parser.parse_args()
     try:
         current = json.loads(args.out.read_text(encoding="utf-8")) if args.out.is_file() else None
-        evidence = run_tests(args.repo, args.base, args.tests, args.command, args.change_type, args.result, current)
+        evidence = run_tests(args.repo, args.base, args.tests, args.command, args.change_type, args.result, current, reset=args.reset)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         print(f"Ошибка запуска: {error}")
         return 2

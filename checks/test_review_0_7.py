@@ -198,6 +198,46 @@ class ReviewTest(unittest.TestCase):
         self.assertEqual(1, code, output)
         self.assertIn("К-1", output)
 
+    def test_existing_project_secrets_do_not_block_after_a(self):
+        self.commit("docker-compose.yml", f"password: {SECRET}\n")
+        self.commit("pyproject.toml", "authors = ['dev@example.test']\n")
+        self.base = self.git("rev-parse", "HEAD")
+        self.assertEqual(0, self.stage("after-a")[0])
+        self.prepare_acceptance()
+        self.runner(self.base, "red")
+        self.impact()
+        impact = json.loads((self.task / "impact.json").read_text(encoding="utf-8"))
+        impact["files"].append(".env")
+        self.write("impact.json", impact)
+        self.commit(".env", f"TOKEN={SECRET}\n")
+        self.commit("main.py", "x = 2\n")
+        self.runner(self.git("rev-parse", "HEAD"), "green")
+        code, output = self.stage("after-e")
+        self.assertEqual(1, code, output)
+        self.assertIn("sensitive:", output)
+
+    def test_green_can_be_reset_after_typo(self):
+        self.assertEqual(0, self.stage("after-a")[0])
+        self.prepare_acceptance()
+        self.runner(self.base, "red")
+        self.script("checks/test_runner.py", "--repo", self.repo, "--base", self.base,
+                    "--tests", self.task / "tests", "--command", f"{sys.executable} acceptance_tests/missing.py",
+                    "--result", "green", "--out", self.task / "evidence.json")
+        self.runner(self.commit("main.py", "x = 2\n"), "green", "--reset")
+        code, output = self.stage("after-e")
+        self.assertEqual(0, code, output)
+
+    def test_code_before_a_can_be_skipped_by_human(self):
+        self.commit("main.py", "x = 2\n")
+        code, output = self.checks("next", self.task, "--stage", "after-a", "--repo", self.repo,
+                                   "--base", self.base, "--skip-check", "code_before_a",
+                                   "--approved-by", "owner", "--approved-at", "2026-12-24",
+                                   "--skip-reason", "работа началась до подключения")
+        self.assertEqual(0, code, output)
+        checks = json.loads((self.task / "checks.json").read_text(encoding="utf-8"))
+        self.assertEqual("owner", checks["approval"]["approved_by"])
+        self.assertTrue(next(check for check in checks["checks"] if check["name"] == "code_before_a")["skipped"])
+
 
 if __name__ == "__main__":
     unittest.main()

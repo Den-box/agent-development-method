@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+import subprocess
 import sys
 from pathlib import Path
 
@@ -9,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from checks_core import run_checks
 from orchestrator import next_stage, record_step, record_holes, scaffold
 
-CHECK_NAMES = ("request", "tests", "steps", "sensitive", "invisible", "agents", "conflicts", "impact", "worktree", "environment_init", "storage_init", "work_mode")
+CHECK_NAMES = ("request", "tests", "steps", "sensitive", "invisible", "agents", "conflicts", "impact", "worktree", "environment_init", "storage_init", "work_mode", "code_before_a", "review_head", "package_impact", "project_map")
 
 
 def common(parser):
@@ -66,6 +67,9 @@ def main():
             result = run_checks(args.workspace, "package", args.repo, args.base, args.history, args.skip_check, args.attempt, args.approved_by, args.approved_at, args.skip_reason)
         else:
             result = run_checks(args.workspace, args.stage, args.repo, args.base, args.history, args.skip_check, args.attempt, args.approved_by, args.approved_at, args.skip_reason)
+    except subprocess.CalledProcessError as error:
+        print(f"Ошибка проверки: не удалось прочитать Git или выполнить проверку; проверьте --repo и --base")
+        return 2
     except (OSError, ValueError) as error:
         print(f"Ошибка проверки: {error}")
         return 2

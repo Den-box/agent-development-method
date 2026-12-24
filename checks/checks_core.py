@@ -222,7 +222,7 @@ def check_tests(workspace, repo=None, base=None):
             if not sha or commit.returncode != 0:
                 errors.append(f"{label}: коммит {sha or 'не указан'} не существует")
             elif sha != expected_sha:
-                errors.append(f"{label}: SHA не совпадает с требуемым {expected_sha}")
+                errors.append(f"{label}: SHA не совпадает с требуемым {expected_sha}; повтори старую команду `{run.get('command', '')}` с --reset, если она была ошибочной")
     manifest = workspace / "test-manifest.json"
     tests = workspace / "tests"
     if not manifest.is_file():
@@ -317,17 +317,18 @@ def read_text(path):
     return data.decode("utf-8", errors="replace")
 
 
-def check_sensitive(workspace, repo=None, base=None, history=False):
+def check_sensitive(workspace, repo=None, base=None, history=False, include_workspace=True):
     findings = []
     workspace = Path(workspace)
     if repo is None and history and (workspace / ".git").exists():
         repo = workspace
     expected = load_json(workspace / "mode.json", {}).get("expected_author", {})
     allowed_email = expected.get("email")
-    for path in workspace_files(workspace):
-        text = read_text(path)
-        if text is not None:
-            findings.extend(sensitive_matches(text, str(path.relative_to(workspace)), allowed_email))
+    if include_workspace:
+        for path in workspace_files(workspace):
+            text = read_text(path)
+            if text is not None:
+                findings.extend(sensitive_matches(text, str(path.relative_to(workspace)), allowed_email))
     if repo and base:
         diff = subprocess.run(["git", "-C", str(repo), "diff", "--unified=0", f"{base}...HEAD"], capture_output=True, encoding="utf-8", errors="replace", check=True).stdout
         added = "\n".join(line[1:] for line in diff.splitlines() if line.startswith("+") and not line.startswith("+++"))
@@ -335,7 +336,7 @@ def check_sensitive(workspace, repo=None, base=None, history=False):
     if repo and history:
         log = subprocess.run(["git", "-C", str(repo), "log", "-p", "--all"], capture_output=True, encoding="utf-8", errors="replace", check=True).stdout
         findings.extend(history_sensitive_matches(log))
-    if shutil.which("gitleaks"):
+    if include_workspace and shutil.which("gitleaks"):
         result = subprocess.run(["gitleaks", "detect", "--no-git", "-s", str(workspace)], capture_output=True, encoding="utf-8", errors="replace")
         if result.returncode != 0:
             findings.append("gitleaks: обнаружены потенциальные секреты")
@@ -715,7 +716,13 @@ def run_checks(workspace, stage="package", repo=None, base=None, history=False, 
     if stage != "init":
         checks["steps"] = check_steps(workspace, stage)
     workspace_findings = check_sensitive(workspace)
-    project_findings = check_sensitive(repo, repo, base, history) if repo else []
+    project_findings = check_sensitive(
+        repo,
+        repo,
+        None if stage == "init" else base,
+        history if stage == "init" else False,
+        include_workspace=stage == "init",
+    ) if repo else []
     sensitive_findings = workspace_findings + project_findings
     checks["sensitive"] = workspace_findings if stage == "init" else sensitive_findings
     if stage in {"after-e", "package", "init"}:
