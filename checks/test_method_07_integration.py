@@ -40,7 +40,7 @@ class Method07IntegrationTest(unittest.TestCase):
         connected.parent.mkdir(parents=True)
         connected.write_text(json.dumps({"passed": True}), encoding="utf-8")
         self.run_checks("start", self.workspace, "--title", "Поле", "--request", "Добавь поле. Напиши тесты.")
-        (self.workspace / "task.md").write_text("- Маршрут: мелочь\n- Готово, когда: поле сохраняется\n- Не входит: остальное\n- Решения человека: не понадобились\n", encoding="utf-8")
+        (self.workspace / "task.md").write_text("- Маршрут: мелочь\n- Готово, когда: поле сохраняется\n- Не входит: остальное\n- Решения человека: не понадобились\n- Исключения из договорённостей: нет\n", encoding="utf-8")
         (self.workspace / "requirements.json").write_text(json.dumps([
             {"id": "T-1", "source": "Добавь поле", "criterion": "Поле сохраняется", "result": "Поле добавлено"},
             {"id": "T-2", "source": "Напиши тесты", "criterion": "Тесты покрывают поле", "result": "Тесты добавлены"},

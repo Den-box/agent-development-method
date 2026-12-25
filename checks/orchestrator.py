@@ -5,7 +5,7 @@ import subprocess
 from datetime import date
 from pathlib import Path
 
-from checks_core import AGREEMENT_FIELDS, CARD_FIELDS, agreements, conflict_cards, conflict_texts, load_json, project_root, run_checks
+from checks_core import AGREEMENT_FIELDS, CARD_FIELDS, agreements, conflict_cards, conflict_texts, load_json, project_root, run_checks, task_exceptions
 
 STAGES = ("init", "after-a", "after-e", "package")
 STEP_FOR_STAGE = {"init": "0", "after-a": "A", "after-e": "E", "package": "Z"}
@@ -113,6 +113,9 @@ def rules(workspace):
         return f"Договорённости с человеком не записаны. Прочитай права агента в {path}, если они там есть, и запиши раздел «Договорённости» по templates/project-AGENTS.md. До этого не отправляй код, не меняй стенд и production"
     lines = ["Договорённости с человеком действуют и сейчас:"]
     lines += [f"- {field}: {found.get(field, 'НЕ ЗАПИСАНО — спроси человека')}" for field in AGREEMENT_FIELDS]
+    exceptions = task_exceptions(workspace)
+    if exceptions:
+        lines.append(f"Исключение только для этой задачи: {exceptions}. Перед таким действием повтори его человеку")
     return "\n".join(lines)
 
 

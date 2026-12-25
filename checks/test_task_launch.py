@@ -12,10 +12,10 @@ METHOD = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(METHOD / "checks"))
 sys.path.insert(0, str(METHOD / "scripts"))
 
-from checks_core import AGREEMENT_FIELDS, CARD_FIELDS, check_agreements
+from checks_core import AGREEMENT_FIELDS, CARD_FIELDS, EXCEPTIONS, check_agreements, check_package_impact
 
 REQUEST = "Кнопка «Сохранить» не работает, почини"
-FILLED = "\n".join(f"- {field}: заполнено" for field in CARD_FIELDS) + "\n"
+FILLED = "\n".join(f"- {field}: {'нет' if field == EXCEPTIONS else 'заполнено'}" for field in CARD_FIELDS) + "\n"
 
 
 class TaskLaunchTest(unittest.TestCase):
@@ -198,6 +198,27 @@ class TaskLaunchTest(unittest.TestCase):
         outputs.append(self.checks("merge-gate", self.task, "--repo", self.repo, "--base", self.base)[1])
         for output in outputs:
             self.assertIn("- Правила компании: по пятницам не выкатываем", output)
+
+    def test_exception_lives_in_one_task_only(self):
+        self.connect()
+        self.agree()
+        self.start()
+        self.checks("holes", self.task)
+        allowed = "один раз прочитать журнал на проде — разрешил владелец"
+        self.fill(FILLED.replace(f"{EXCEPTIONS}: нет", f"{EXCEPTIONS}: {allowed}"))
+        self.assertIn("нет даты", self.after_a()[1])
+        self.fill(FILLED.replace(f"{EXCEPTIONS}: нет", f"{EXCEPTIONS}: {allowed}, 2026-12-25"))
+        code, output = self.after_a()
+        self.assertEqual(0, code, output)
+        self.assertIn(f"Исключение только для этой задачи: {allowed}", output)
+        other = self.task.parent / "BUG-2"
+        self.assertNotIn("Исключение только", self.checks("start", other, "--title", "Другая", "--request", "Почини другое")[1])
+        self.assertNotIn("Исключение только", self.checks("rules", self.project)[1])
+        package = self.task / "package.md"
+        package.write_text("- Исключения из договорённостей: <что было разрешено>\n", encoding="utf-8")
+        self.assertTrue(any("Исключения" in error for error in check_package_impact(self.task)))
+        package.write_text("- Исключения из договорённостей: журнал прочитан один раз\n", encoding="utf-8")
+        self.assertEqual([], check_package_impact(self.task))
 
     def test_missing_agreement_is_named(self):
         self.connect()

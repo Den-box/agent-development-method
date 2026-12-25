@@ -30,7 +30,7 @@ class ReviewTest(unittest.TestCase):
         connected.write_text(json.dumps({"passed": True}), encoding="utf-8")
         self.checks("start", self.task, "--title", "Икс", "--request", "Сделай икс равным двум.")
         (self.project / "conflicts.md").write_text("# Дыры\n", encoding="utf-8")
-        (self.task / "task.md").write_text("- Маршрут: мелочь\n- Готово, когда: x равен 2\n- Не входит: остальное\n- Решения человека: не понадобились\n", encoding="utf-8")
+        (self.task / "task.md").write_text("- Маршрут: мелочь\n- Готово, когда: x равен 2\n- Не входит: остальное\n- Решения человека: не понадобились\n- Исключения из договорённостей: нет\n", encoding="utf-8")
         self.write("requirements.json", [{"id": "T-1", "source": "Сделай икс равным двум", "criterion": "x равен 2", "result": "сделано"}])
         self.write("mode.json", {"mode": "closed", "work_mode": "пачкой", "agent_terms": ["агент"]})
         self.impact()

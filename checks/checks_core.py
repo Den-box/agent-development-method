@@ -41,7 +41,9 @@ CARD_FIELDS = {
     "Готово, когда": "результат, который можно проверить",
     "Не входит": "что не делаем",
     "Решения человека": "кто, когда и что решил, или «не понадобились»",
+    "Исключения из договорённостей": "«нет» или что разрешено только в этой задаче, кто и когда разрешил",
 }
+EXCEPTIONS = "Исключения из договорённостей"
 AGREEMENT_FIELDS = ("Делаю сам", "Готовлю, отправляет человек", "Не трогаю без отдельного «да»", "Кого спрашивать", "Правила компании", "Согласовано")
 QUESTION_IDS = [str(index) for index in range(1, 9)]
 STAGE_STEPS = {
@@ -516,17 +518,26 @@ def check_conflicts(workspace, stage="package"):
     return errors
 
 
-def check_card(workspace):
+def card_value(workspace, field):
     path = Path(workspace) / "task.md"
-    if not path.is_file():
+    match = re.search(rf"(?m)^- {re.escape(field)}:[ \t]*(.*)$", path.read_text(encoding="utf-8")) if path.is_file() else None
+    value = match.group(1).strip() if match else ""
+    return "" if re.fullmatch(r"<.*>", value) else value
+
+
+def task_exceptions(workspace):
+    """Разрешённое только в этой задаче; пустая строка, если исключений нет."""
+    value = card_value(workspace, EXCEPTIONS)
+    return "" if value.strip(" .«»").lower() in {"", "нет", "исключений нет"} else value
+
+
+def check_card(workspace):
+    if not (Path(workspace) / "task.md").is_file():
         return ["Нет карточки task.md: заведи задачу командой start"]
-    text = path.read_text(encoding="utf-8")
-    errors = []
-    for field in CARD_FIELDS:
-        match = re.search(rf"(?m)^- {re.escape(field)}:[ \t]*(.*)$", text)
-        value = match.group(1).strip() if match else ""
-        if not value or re.fullmatch(r"<.*>", value):
-            errors.append(f"task.md: не заполнено «{field}»")
+    errors = [f"task.md: не заполнено «{field}»" for field in CARD_FIELDS if not card_value(workspace, field)]
+    exceptions = task_exceptions(workspace)
+    if exceptions and not re.search(r"\d{4}-\d{2}-\d{2}", exceptions):
+        errors.append(f"task.md: у «{EXCEPTIONS}» нет даты ГГГГ-ММ-ДД; запиши, что разрешено, кто и когда разрешил")
     return errors
 
 
@@ -618,6 +629,8 @@ def check_package_impact(workspace):
             errors.append(f"Вопрос {question}: в пакете нет документа решения {answer['doc']}")
         if answer.get("hole") and answer["hole"] not in text:
             errors.append(f"Вопрос {question}: в пакете нет карточки {answer['hole']}")
+    if task_exceptions(workspace) and not re.search(r"(?m)^- Исключения из договорённостей:[ \t]*[^<\s]", text):
+        errors.append("В пакете нет строки «Исключения из договорённостей»: перечисли, что из разрешённого сделано")
     return errors
 
 
