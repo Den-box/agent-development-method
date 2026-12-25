@@ -1,12 +1,21 @@
 import json
 import re
+import shlex
 import subprocess
+from datetime import date
 from pathlib import Path
 
-from checks_core import run_checks, conflict_texts, conflict_cards
+from checks_core import CARD_FIELDS, conflict_cards, conflict_texts, load_json, project_root, run_checks
 
 STAGES = ("init", "after-a", "after-e", "package")
 STEP_FOR_STAGE = {"init": "0", "after-a": "A", "after-e": "E", "package": "Z"}
+FORBIDDEN_UNTIL = {
+    "init": "проект не подключён, задачи не заводи",
+    "after-a": "тесты и код не пиши",
+    "after-e": "на ревью не отдавай",
+    "package": "не говори «готово» и «можно отдавать», назови, что осталось",
+}
+INDEX_HEADER = "# Задачи\n\n| Задача | Статус | Дата | Следующее действие |\n|---|---|---|---|\n"
 
 
 def write_json(path, value):
@@ -40,6 +49,103 @@ def scaffold(workspace):
     (workspace / "tests").mkdir(exist_ok=True)
     (workspace / "runs").mkdir(exist_ok=True)
     return workspace
+
+
+def is_init(workspace):
+    return Path(workspace).name == "init"
+
+
+def one_line(value):
+    return " ".join(value.replace("|", "/").split())
+
+
+def project_connected(workspace):
+    result = load_json(project_root(workspace) / "tasks" / "init" / "runs" / "init.json", {})
+    return bool(result.get("passed"))
+
+
+def start_task(workspace, title=None, request=None):
+    """Заводит задачу целиком или не создаёт ничего: папка без карточки задачей не считается."""
+    workspace = Path(workspace)
+    if is_init(workspace):
+        return scaffold(workspace)
+    if workspace.parent.name != "tasks":
+        raise ValueError("Задача не заведена: путь должен быть вида projects/<проект>/tasks/<задача>/")
+    if not project_connected(workspace):
+        init = project_root(workspace) / "tasks" / "init"
+        raise ValueError(
+            "Задача не заведена: проект не подключён. Обязательно сначала подключение по pipelines/init.md, его проверка:\n"
+            + command("next", init, "init")
+        )
+    card = workspace / "task.md"
+    request_path = workspace / "request.txt"
+    index = workspace.parent / "index.md"
+    saved_request = request_path.read_text(encoding="utf-8").strip() if request_path.is_file() else ""
+    index_text = index.read_text(encoding="utf-8") if index.is_file() else INDEX_HEADER
+    listed = re.search(rf"(?m)^\|\s*{re.escape(workspace.name)}\s*[:|]", index_text)
+    title = one_line(title or "")
+    request = (request or "").strip()
+    missing = []
+    if not title and not (card.is_file() and listed):
+        missing.append("--title")
+    if not request and not saved_request:
+        missing.append("--request")
+    if missing:
+        raise ValueError(f"Задача не заведена: нет {' и '.join(missing)}. Нужны название и слова человека дословно")
+    scaffold(workspace)
+    if not saved_request:
+        request_path.write_text(request + "\n", encoding="utf-8")
+    if not card.is_file():
+        lines = [f"# Задача {workspace.name}: {title}", "", "- Запрос: дословно в `request.txt`"]
+        lines += [f"- {field}: <{hint}>" for field, hint in CARD_FIELDS.items()]
+        card.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    if not listed:
+        row = f"| {workspace.name}: {title} | анализ | {date.today().isoformat()} | Ответить на восемь вопросов и заполнить карточку |\n"
+        index.write_text(index_text.rstrip("\n") + "\n" + row, encoding="utf-8")
+    return workspace
+
+
+def command(name, workspace, stage=None, repo=None, base=None):
+    parts = ["python3 checks/run.py", name, shlex.quote(str(workspace))]
+    if name == "record-step":
+        parts += ["J", shlex.quote(str(Path(workspace) / "review.md"))]
+    if stage:
+        parts += ["--stage", stage]
+    if name != "holes":
+        parts += ["--repo", shlex.quote(str(repo)) if repo else "<репозиторий>"]
+        if stage != "init":
+            parts += ["--base", shlex.quote(str(base)) if base else "<SHA>"]
+    return " ".join(parts)
+
+
+def next_action(workspace, done, repo=None, base=None):
+    """Следующий обязательный шаг после выполненного: его печатает каждая команда, чтобы порядок не держался на памяти."""
+    if is_init(workspace):
+        if done == "init":
+            task = Path(workspace).parent / "<задача>"
+            return f"Дальше обязательно: покажи «ты здесь». Каждая задача, даже мелкий баг, начинается с карточки:\npython3 checks/run.py start {task} --title '<название>' --request '<слова человека дословно>'"
+        return "Дальше обязательно: заверши подключение по pipelines/init.md и проверь его:\n" + command("next", workspace, "init", repo)
+    if done == "start":
+        return "Дальше обязательно: покажи человеку открытые дыры:\n" + command("holes", workspace)
+    if done == "holes":
+        return (
+            "Дальше обязательно: ответь на восемь вопросов по skills/scale/SKILL.md, заполни карточку task.md, покажи её человеку и запусти:\n"
+            + command("next", workspace, "after-a", repo, base)
+            + "\nДо ответа «Проверки пройдены» тесты и код не пиши."
+        )
+    if done == "after-a":
+        return "Теперь можно писать тесты, потом код. После кода обязательно:\n" + command("next", workspace, "after-e", repo, base)
+    if done == "after-e":
+        return "Дальше обязательно: ревью отдельной сессией по skills/review-and-accept/SKILL.md, отчёт в review.md, затем:\n" + command("record-step", workspace, None, repo, base)
+    if done == "J":
+        return "Дальше обязательно: оформи package.md и запусти:\n" + command("next", workspace, "package", repo, base)
+    if done == "package":
+        return "Задачу можно отдавать разработчику. Перед слиянием или выкаткой обязательно:\n" + command("merge-gate", workspace, None, repo, base)
+    return ""
+
+
+def stop_action(workspace, stage, repo=None, base=None):
+    return f"Стоп: {FORBIDDEN_UNTIL[stage]}. Исправь названное выше и повтори:\n" + command("next", workspace, stage, repo, base)
 
 
 def next_stage(workspace, stage, repo=None, base=None, skip=None, attempt=1, approved_by=None, approved_at=None, skip_reason=None, history=False):

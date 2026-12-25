@@ -36,8 +36,11 @@ class Method07IntegrationTest(unittest.TestCase):
         return self.run_method("checks/run.py", *args, **kwargs)
 
     def prepare(self):
-        self.run_checks("start", self.workspace)
-        (self.workspace / "request.txt").write_text("Добавь поле. Напиши тесты.", encoding="utf-8")
+        connected = self.workspace.parent / "init" / "runs" / "init.json"
+        connected.parent.mkdir(parents=True)
+        connected.write_text(json.dumps({"passed": True}), encoding="utf-8")
+        self.run_checks("start", self.workspace, "--title", "Поле", "--request", "Добавь поле. Напиши тесты.")
+        (self.workspace / "task.md").write_text("- Маршрут: мелочь\n- Готово, когда: поле сохраняется\n- Не входит: остальное\n- Решения человека: не понадобились\n", encoding="utf-8")
         (self.workspace / "requirements.json").write_text(json.dumps([
             {"id": "T-1", "source": "Добавь поле", "criterion": "Поле сохраняется", "result": "Поле добавлено"},
             {"id": "T-2", "source": "Напиши тесты", "criterion": "Тесты покрывают поле", "result": "Тесты добавлены"},

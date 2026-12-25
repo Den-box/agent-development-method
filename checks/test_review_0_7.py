@@ -25,9 +25,12 @@ class ReviewTest(unittest.TestCase):
         self.base = self.commit("main.py", "x = 1\n")
         self.project = self.root / "projects" / "demo"
         self.task = self.project / "tasks" / "T-1"
-        self.checks("start", self.task)
+        connected = self.project / "tasks" / "init" / "runs" / "init.json"
+        connected.parent.mkdir(parents=True)
+        connected.write_text(json.dumps({"passed": True}), encoding="utf-8")
+        self.checks("start", self.task, "--title", "Икс", "--request", "Сделай икс равным двум.")
         (self.project / "conflicts.md").write_text("# Дыры\n", encoding="utf-8")
-        (self.task / "request.txt").write_text("Сделай икс равным двум.", encoding="utf-8")
+        (self.task / "task.md").write_text("- Маршрут: мелочь\n- Готово, когда: x равен 2\n- Не входит: остальное\n- Решения человека: не понадобились\n", encoding="utf-8")
         self.write("requirements.json", [{"id": "T-1", "source": "Сделай икс равным двум", "criterion": "x равен 2", "result": "сделано"}])
         self.write("mode.json", {"mode": "closed", "work_mode": "пачкой", "agent_terms": ["агент"]})
         self.impact()

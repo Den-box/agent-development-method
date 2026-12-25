@@ -32,6 +32,12 @@ PHONE = re.compile(r"(?<![A-Za-z0-9])(?:\+7|8)[\s(]?\d{3}[)\s-]?\d{3}[\s-]?\d{2}
 CARD = re.compile(r"(?<![A-Za-z0-9])(?:\d[ -]?){13,19}(?![A-Za-z0-9])")
 INN = re.compile(r"(?<![A-Za-z0-9])\d{10}(?![A-Za-z0-9])|(?<![A-Za-z0-9])\d{12}(?![A-Za-z0-9])")
 SNILS = re.compile(r"(?<![A-Za-z0-9])\d{3}[\s-]?\d{3}[\s-]?\d{3}[\s-]?\d{2}(?![A-Za-z0-9])")
+CARD_FIELDS = {
+    "Маршрут": "мелочь, правка или фича",
+    "Готово, когда": "результат, который можно проверить",
+    "Не входит": "что не делаем",
+    "Решения человека": "кто, когда и что решил, или «не понадобились»",
+}
 QUESTION_IDS = [str(index) for index in range(1, 9)]
 STAGE_STEPS = {
     "after-a": ["0"],
@@ -479,6 +485,20 @@ def check_conflicts(workspace, stage="package"):
     return errors
 
 
+def check_card(workspace):
+    path = Path(workspace) / "task.md"
+    if not path.is_file():
+        return ["Нет карточки task.md: заведи задачу командой start"]
+    text = path.read_text(encoding="utf-8")
+    errors = []
+    for field in CARD_FIELDS:
+        match = re.search(rf"(?m)^- {re.escape(field)}:[ \t]*(.*)$", text)
+        value = match.group(1).strip() if match else ""
+        if not value or re.fullmatch(r"<.*>", value):
+            errors.append(f"task.md: не заполнено «{field}»")
+    return errors
+
+
 def layer_disabled(workspace, document):
     agents = project_root(workspace) / "AGENTS.md"
     if not agents.is_file():
@@ -722,6 +742,7 @@ def run_checks(workspace, stage="package", repo=None, base=None, history=False, 
         checks["work_mode"] = check_work_mode(workspace)
         checks["impact"] = check_impact(workspace, repo if stage == "after-e" else None, base if stage == "after-e" else None)
     if stage == "after-a":
+        checks["card"] = check_card(workspace)
         checks["code_before_a"] = check_code_before_a(workspace, repo, base)
     if stage in {"after-e", "package"}:
         checks["tests"] = check_tests(workspace, repo, base)

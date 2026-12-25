@@ -117,15 +117,17 @@
 Полный порядок: [pipelines/change.md](pipelines/change.md).
 
 ```bash
-python3 checks/run.py start projects/<проект>/tasks/<задача>/
+python3 checks/run.py start projects/<проект>/tasks/<задача>/ --title '<название>' --request '<слова человека дословно>'
+python3 checks/run.py holes projects/<проект>/tasks/<задача>/
 python3 checks/run.py next projects/<проект>/tasks/<задача>/ --stage after-a --repo <репозиторий> --base <SHA>
 python3 checks/run.py next projects/<проект>/tasks/<задача>/ --stage after-e --repo <репозиторий> --base <SHA>
 python3 checks/run.py record-step projects/<проект>/tasks/<задача>/ J projects/<проект>/tasks/<задача>/review.md --repo <репозиторий> --base <SHA>
 python3 checks/run.py next projects/<проект>/tasks/<задача>/ --stage package --repo <репозиторий> --base <SHA>
 ```
 
+- `start` заводит карточку, запрос и строку в `tasks/index.md`; без подключённого проекта, названия или слов человека не создаёт ничего.
 - `init` проверяет среду и согласия, но не требует папку задачи.
-- `after-a` проверяет запрос, восемь ответов и критерии, но не требует `package.md`.
+- `after-a` проверяет запрос, карточку, восемь ответов и критерии, но не требует `package.md`.
 - `after-e` проверяет тесты и diff, но не требует Ж.
 - `record-step` фиксирует независимую проверку Ж.
 - `package` проверяет итоги T-N и обход через историю и рабочую копию.
