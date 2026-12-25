@@ -255,6 +255,12 @@ class ChecksTest(unittest.TestCase):
         self.assertFalse(any("dev@example.test" in finding for finding in findings))
         self.assertTrue(any("email" in finding for finding in findings))
 
+    def test_sensitive_does_not_read_phone_inside_git_sha(self):
+        (self.workspace / "sha.md").write_text("fa89161234567d4127eb7d114d0a1bb86944909751e3", encoding="utf-8")
+        self.assertFalse(any("телефон" in finding for finding in check_sensitive(self.workspace)))
+        (self.workspace / "phone.md").write_text("Звонить: 8 916 123-45-67, +79161234567.", encoding="utf-8")
+        self.assertTrue(any("phone.md" in finding and "телефон" in finding for finding in check_sensitive(self.workspace)))
+
     def test_conflicts_overdue_and_no_new_task_cards(self):
         self.assertEqual([], check_conflicts(self.workspace))
         (self.workspace / "conflicts.md").write_text(
