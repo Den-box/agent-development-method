@@ -244,6 +244,47 @@ class TaskLaunchTest(unittest.TestCase):
         (self.project / "AGENTS.md").write_text("| 5. План | есть | кто | как | есть |\n", encoding="utf-8")
         self.assertTrue(any("называется «Архитектура»" in error for error in check_project_map(self.project / "tasks" / "init")))
 
+    def write_map(self, documents="создан", **marks):
+        self.project.mkdir(parents=True, exist_ok=True)
+        names = ("business-analysis.md", "vision.md", "product.md", "design.md", "spec.md", "Контракт", "architecture.md")
+        rows = [f"| {name} | источник | {documents} | да | да |" for name in names]
+        rows += [f"| {number}. {name} | правило | роль | результат | {marks.get(f's{number}', 'есть')} |" for number, name in enumerate(SECTIONS, 1)]
+        (self.project / "AGENTS.md").write_text("\n".join(rows) + "\n", encoding="utf-8")
+        return check_project_map(self.project / "tasks" / "init")
+
+    def test_map_shows_every_section_with_its_mark(self):
+        self.write_map(s1="открытый вопрос", s2="частично, нет сценариев", s3="не нужно, интерфейса нет", s11="<пометка>")
+        code, output = self.checks("map", self.project)
+        self.assertEqual(0, code)
+        self.assertEqual([str(number) for number in range(1, 12)], re.findall(r"(?m)^(\d+)\. ", output))
+        self.assertIn("1. Бизнес-анализ — открытый вопрос\n2. Продуктовая аналитика — частично, нет сценариев\n3. Дизайн-макеты — не нужно, интерфейса нет\n4. Системная аналитика — есть", output)
+        self.assertIn("11. Сопровождение — НЕ ЗАПОЛНЕНО", output)
+        self.assertIn("Чего не хватает: Бизнес-анализ, Продуктовая аналитика, Сопровождение\n", output)
+
+    def test_map_without_project_records(self):
+        self.project.mkdir(parents=True)
+        self.assertIn("Карты проекта ещё нет", self.checks("map", self.project)[1])
+        self.assertEqual(2, self.checks("map", self.project / "нет-такой")[0])
+
+    def test_old_section_is_not_shown_as_new(self):
+        self.project.mkdir(parents=True)
+        (self.project / "AGENTS.md").write_text("| 5. План | да | кто | как | есть |\n", encoding="utf-8")
+        self.assertIn("Карты проекта ещё нет", self.checks("map", self.project)[1])
+        (self.project / "AGENTS.md").write_text("| 1. Бизнес-анализ | да | кто | как | есть |\n| 5. План | да | кто | как | есть |\n", encoding="utf-8")
+        output = self.checks("map", self.project)[1]
+        self.assertIn("1. Бизнес-анализ — есть\n", output)
+        self.assertIn("5. Архитектура — НЕ ЗАПОЛНЕНО", output)
+
+    def test_only_four_marks(self):
+        self.assertEqual([], self.write_map(s1="Частично — нет метрик", s3="не нужно, интерфейса нет", s10="открытый вопрос"))
+        for mark in ("дыра", "не нашёл", "принята как факт", "есть / частично", "естьли", "", "не нужно", "не нужно,", "<пометка>"):
+            with self.subTest(mark=mark):
+                self.assertEqual(1, len([error for error in self.write_map(s10=mark) if error.startswith("Раздел 10.")]))
+
+    def test_mark_does_not_hide_missing_document(self):
+        errors = self.write_map(documents="дыра", s1="частично, нет метрик", s2="открытый вопрос", s3="открытый вопрос", s4="открытый вопрос")
+        self.assertEqual(["Раздел 5. Архитектура"], [error.split(":")[0] for error in errors if error.startswith("Раздел")])
+
     def test_project_template_has_agreements(self):
         template = (METHOD / "templates" / "project-AGENTS.md").read_text(encoding="utf-8")
         for field in AGREEMENT_FIELDS:

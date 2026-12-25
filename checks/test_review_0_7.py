@@ -167,7 +167,7 @@ class ReviewTest(unittest.TestCase):
     # 8
     def test_project_map_reads_file_column_and_card_text(self):
         rows = "\n".join(f"| {name} | источник | {'дыра' if name == 'product.md' else 'создан'} | да | да |" for name in LAYERS)
-        stages = "\n".join(f"| {n}. {name} | да | кто | как | есть |" for n, name in enumerate(SECTIONS, 1))
+        stages = "\n".join(f"| {n}. {name} | да | кто | как | {'открытый вопрос' if n == 2 else 'есть'} |" for n, name in enumerate(SECTIONS, 1))
         (self.project / "AGENTS.md").write_text(
             f"| Репозиторий | Путь | Назначение |\n|---|---|---|\n| api | /x | контракт и бэкенд |\n\n{rows}\n\n{stages}\n", encoding="utf-8")
         (self.project / "conflicts.md").write_text("# Дыры\n\n" + card(title="Нет ролей и сценариев", step="создать product.md"), encoding="utf-8")

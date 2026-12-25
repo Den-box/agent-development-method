@@ -5,7 +5,7 @@ import subprocess
 from datetime import date
 from pathlib import Path
 
-from checks_core import AGREEMENT_FIELDS, CARD_FIELDS, agreements, conflict_cards, conflict_texts, load_json, project_root, run_checks, task_exceptions
+from checks_core import AGREEMENT_FIELDS, CARD_FIELDS, SECTIONS, agreements, conflict_cards, conflict_texts, load_json, project_root, project_sections, run_checks, section_mark, task_exceptions
 
 STAGES = ("init", "after-a", "after-e", "package")
 STEP_FOR_STAGE = {"init": "0", "after-a": "A", "after-e": "E", "package": "Z"}
@@ -120,6 +120,25 @@ def rules(workspace):
     return "\n".join(lines)
 
 
+def project_map(workspace):
+    """Карта одиннадцати разделов: человек может попросить её в любой момент."""
+    path = project_root(workspace) / "AGENTS.md"
+    # Строка со старым названием — не этот раздел: её пометку не показываем как настоящую.
+    found = {number: columns for number, columns in project_sections(workspace).items() if columns[0] == f"{number}. {SECTIONS[number - 1]}"}
+    if not found:
+        return f"Карты проекта ещё нет: в {path} нет раздела «Карта проекта» с одиннадцатью разделами методики. Скажи об этом человеку и заполни карту по pipelines/init.md"
+    lines = ["Карта проекта:"]
+    waiting = []
+    for number, name in enumerate(SECTIONS, 1):
+        mark = section_mark(found[number])[0] if number in found else None
+        lines.append(f"{number}. {name} — {found[number][-1] if mark else 'НЕ ЗАПОЛНЕНО — проверь и поставь пометку'}")
+        if mark in {None, "открытый вопрос", "частично"}:
+            waiting.append(name)
+    lines.append(f"Чего не хватает: {', '.join(waiting)}" if waiting else "Открытых вопросов в разделах нет")
+    lines.append(f"Покажи человеку все строки, не сокращай. Пометка устарела — сначала поправь её в {path}, раздел «Карта проекта»")
+    return "\n".join(lines)
+
+
 def command(name, workspace, stage=None, repo=None, base=None):
     parts = ["python3 checks/run.py", name, shlex.quote(str(workspace))]
     if name == "record-step":
@@ -155,7 +174,7 @@ def next_action(workspace, done, repo=None, base=None):
     if done == "J":
         return "Дальше обязательно: оформи package.md и запусти:\n" + command("next", workspace, "package", repo, base)
     if done == "package":
-        return "Задачу можно отдавать разработчику. Перед слиянием или выкаткой обязательно:\n" + command("merge-gate", workspace, None, repo, base)
+        return "Появился документ, закрыли или нашли открытый вопрос — поправь пометку в карте проекта и скажи об этом человеку.\nЗадачу можно отдавать разработчику. Перед слиянием или выкаткой обязательно:\n" + command("merge-gate", workspace, None, repo, base)
     return ""
 
 

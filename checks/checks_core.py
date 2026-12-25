@@ -49,6 +49,11 @@ SECTIONS = (
     "Бизнес-анализ", "Продуктовая аналитика", "Дизайн-макеты", "Системная аналитика", "Архитектура", "Код и ревью",
     "Сборка и тесты", "Стенд и приёмка", "Выкатка", "Наблюдение", "Сопровождение",
 )
+MARKS = ("есть", "частично", "открытый вопрос", "не нужно")
+# Какой раздел карты описывает документ: пометка «есть» не должна спорить с дырой в документе.
+DOCUMENT_SECTIONS = {
+    "business-analysis.md": 1, "vision.md": 1, "product.md": 2, "design.md": 3, "spec.md": 4, "Контракт": 4, "architecture.md": 5,
+}
 AGREEMENT_FIELDS = ("Делаю сам", "Сначала спрашиваю", "Готовлю, отправляет человек", "Никогда", "Кого спрашивать", "Правила компании", "Согласовано")
 QUESTION_IDS = [str(index) for index in range(1, 9)]
 STAGE_STEPS = {
@@ -659,6 +664,25 @@ def check_agreements(workspace):
     return [f"AGENTS.md проекта, «Договорённости»: не заполнено «{field}»" for field in AGREEMENT_FIELDS if field not in found]
 
 
+def project_sections(workspace):
+    """Карта проекта из AGENTS.md: номер → ячейки строки."""
+    path = project_root(workspace) / "AGENTS.md"
+    found = {}
+    for line in path.read_text(encoding="utf-8").splitlines() if path.is_file() else []:
+        match = re.match(r"^\|\s*(\d+)\.\s", line)
+        if match and 1 <= int(match.group(1)) <= len(SECTIONS):
+            found.setdefault(int(match.group(1)), [column.strip() for column in line.strip().strip("|").split("|")])
+    return found
+
+
+def section_mark(columns):
+    """Пометка и пояснение: «не нужно, интерфейса нет» → («не нужно», «интерфейса нет»)."""
+    match = re.fullmatch(rf"({'|'.join(MARKS)})(?:\s*[,.:;—–-]\s*(.*))?", columns[-1] if len(columns) >= 5 else "", re.I)
+    if not match or "<" in columns[-1]:
+        return None, ""
+    return match.group(1).lower(), (match.group(2) or "").strip()
+
+
 def check_project_map(workspace):
     agents = project_root(workspace) / "AGENTS.md"
     if not agents.is_file():
@@ -666,8 +690,8 @@ def check_project_map(workspace):
     lines = agents.read_text(encoding="utf-8").splitlines()
     errors = []
     cards = [card for text in conflict_texts(workspace) for card in conflict_cards(text)]
-    required = ("business-analysis.md", "vision.md", "product.md", "design.md", "spec.md", "Контракт", "architecture.md")
-    for document in required:
+    open_sections = {}
+    for document in DOCUMENT_SECTIONS:
         row = next((line for line in lines if line.startswith("|") and len(line.strip().strip("|").split("|")) >= 3 and line.strip().strip("|").split("|")[0].strip().lower() == document.lower()), None)
         if not row:
             errors.append(f"В карте документов нет строки {document}")
@@ -677,21 +701,27 @@ def check_project_map(workspace):
             errors.append(f"{document}: статус должен быть создан, дыра, отключён или нет ответа")
             continue
         if columns[2] in {"дыра", "нет ответа"}:
+            open_sections[DOCUMENT_SECTIONS[document]] = document
             matching = [body for heading, body in cards if document.lower() in (heading + body).lower()]
             if not matching:
                 errors.append(f"{document}: нужна карточка с именем документа в заголовке или тексте")
             elif not re.search(r"(?m)^Чем закрыть:\s*\S+", matching[0]):
                 errors.append(f"{document}: в карточке нет «Чем закрыть»")
+    sections = project_sections(workspace)
     for number, name in enumerate(SECTIONS, 1):
-        row = next((line for line in lines if re.match(rf"^\|\s*{number}\.\s", line)), None)
-        if not row:
-            errors.append(f"В таблице процесса нет раздела {number}. {name}")
+        columns = sections.get(number)
+        if not columns:
+            errors.append(f"В карте проекта нет раздела {number}. {name}")
             continue
-        columns = [column.strip() for column in row.strip().strip("|").split("|")]
         if columns[0] != f"{number}. {name}":
             errors.append(f"Раздел {number} называется «{name}», а не «{columns[0]}»: список один на всю методику")
-        if len(columns) < 5 or not columns[-1] or any("<" in column and ">" in column for column in columns):
-            errors.append(f"Раздел {number}. {name}: не заполнен статус процесса")
+        mark, reason = section_mark(columns)
+        if mark is None or any("<" in column and ">" in column for column in columns):
+            errors.append(f"Раздел {number}. {name}: не заполнена строка или пометка; пометки: {', '.join(MARKS)}")
+        elif mark == "не нужно" and not reason:
+            errors.append(f"Раздел {number}. {name}: у «не нужно» напиши через запятую, почему")
+        elif mark == "есть" and number in open_sections:
+            errors.append(f"Раздел {number}. {name}: пометка «есть», а {open_sections[number]} — дыра; поставь «частично» или «открытый вопрос»")
     return errors
 
 

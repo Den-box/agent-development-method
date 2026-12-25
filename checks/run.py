@@ -8,7 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from checks_core import run_checks
-from orchestrator import is_init, next_action, next_stage, record_holes, record_step, rules, start_task, stop_action
+from orchestrator import is_init, next_action, next_stage, project_map, record_holes, record_step, rules, start_task, stop_action
 
 CHECK_NAMES = ("request", "tests", "steps", "sensitive", "invisible", "agents", "conflicts", "impact", "worktree", "environment_init", "storage_init", "work_mode", "code_before_a", "review_head", "package_impact", "project_map", "card", "agreements")
 
@@ -37,6 +37,8 @@ def main():
     common(next_parser)
     rules_parser = sub.add_parser("rules")
     rules_parser.add_argument("workspace", type=Path)
+    map_parser = sub.add_parser("map")
+    map_parser.add_argument("workspace", type=Path)
     holes = sub.add_parser("holes")
     holes.add_argument("workspace", type=Path)
     record = sub.add_parser("record-step")
@@ -61,10 +63,10 @@ def main():
                 print(rules(workspace))
             print(next_action(workspace, "start"))
             return 0
-        if args.command == "rules":
+        if args.command in {"rules", "map"}:
             if not args.workspace.is_dir():
                 raise ValueError(f"нет папки проекта: {args.workspace}")
-            print(rules(args.workspace))
+            print(rules(args.workspace) if args.command == "rules" else project_map(args.workspace))
             return 0
         if args.command == "next":
             result = next_stage(args.workspace, args.stage, args.repo, args.base, args.skip_check, args.attempt, args.approved_by, args.approved_at, args.skip_reason, history=args.history)
