@@ -12,10 +12,10 @@ METHOD = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(METHOD / "checks"))
 sys.path.insert(0, str(METHOD / "scripts"))
 
-from checks_core import AGREEMENT_FIELDS, CARD_FIELDS, EXCEPTIONS, SECTIONS, check_agreements, check_package_impact, check_project_map
+from checks_core import AGREEMENT_FIELDS, CARD_FIELDS, EXCEPTIONS, SECTIONS, SOLVED, check_agreements, check_card, check_package_impact, check_project_map
 
 REQUEST = "Кнопка «Сохранить» не работает, почини"
-FILLED = "\n".join(f"- {field}: {'нет' if field == EXCEPTIONS else 'заполнено'}" for field in CARD_FIELDS) + "\n"
+FILLED = "\n".join(f"- {field}: { {EXCEPTIONS: 'нет', SOLVED: 'похожего нет'}.get(field, 'заполнено') }" for field in CARD_FIELDS) + "\n"
 
 
 class TaskLaunchTest(unittest.TestCase):
@@ -243,6 +243,14 @@ class TaskLaunchTest(unittest.TestCase):
         self.project.mkdir(parents=True)
         (self.project / "AGENTS.md").write_text("| 5. План | есть | кто | как | есть |\n", encoding="utf-8")
         self.assertTrue(any("называется «Архитектура»" in error for error in check_project_map(self.project / "tasks" / "init")))
+
+    def test_found_solution_needs_a_judgement(self):
+        self.task.mkdir(parents=True)
+        for text, errors in (("app/main.py, просмотр заказа", 1), ("просмотр заказа, app/main.py: костыль, прав не проверяет", 0),
+                             ("смена статуса в orders.py: архитектурное, так же в трёх местах", 0), ("чистка: не уверен, нет тестов", 0), ("Похожего нет", 0)):
+            with self.subTest(text=text):
+                (self.task / "task.md").write_text(FILLED.replace("похожего нет", text), encoding="utf-8")
+                self.assertEqual(errors, len(check_card(self.task)))
 
     def write_map(self, documents="создан", **marks):
         self.project.mkdir(parents=True, exist_ok=True)

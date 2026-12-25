@@ -13,7 +13,7 @@ class OrchestratorTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.workspace = scaffold(Path(self.temp.name) / "ORD-1")
-        (self.workspace / "task.md").write_text("- Маршрут: мелочь\n- Готово, когда: поле сохраняется\n- Не входит: остальное\n- Решения человека: не понадобились\n- Исключения из договорённостей: нет\n", encoding="utf-8")
+        (self.workspace / "task.md").write_text("- Маршрут: мелочь\n- Как уже решено в проекте: похожего нет\n- Готово, когда: поле сохраняется\n- Не входит: остальное\n- Решения человека: не понадобились\n- Исключения из договорённостей: нет\n", encoding="utf-8")
         (self.workspace / "request.txt").write_text("Добавь поле. Напиши тесты.", encoding="utf-8")
         (self.workspace / "requirements.json").write_text(json.dumps([
             {"id": "T-1", "source": "Добавь поле", "criterion": "Поле сохраняется", "result": "Поле добавлено"},

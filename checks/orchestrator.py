@@ -163,7 +163,7 @@ def next_action(workspace, done, repo=None, base=None):
         return "Дальше обязательно: покажи человеку открытые дыры:\n" + command("holes", workspace)
     if done == "holes":
         return (
-            "Дальше обязательно: ответь на восемь вопросов по skills/scale/SKILL.md, заполни карточку task.md, покажи её человеку и запусти:\n"
+            "Дальше обязательно: ответь на восемь вопросов по skills/scale/SKILL.md, посмотри и оцени, как похожее уже решено в продукте (pipelines/change.md, А1–А2), озвучь это человеку, заполни карточку task.md, покажи её человеку и запусти:\n"
             + command("next", workspace, "after-a", repo, base)
             + "\nДо ответа «Проверки пройдены» тесты и код не пиши."
         )

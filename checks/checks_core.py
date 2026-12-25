@@ -36,8 +36,10 @@ PHONE = re.compile(r"(?<![A-Za-z0-9])(?:\+7|8)[\s(]?\d{3}[)\s-]?\d{3}[\s-]?\d{2}
 CARD = re.compile(r"(?<![A-Za-z0-9])(?:\d[ -]?){13,19}(?![A-Za-z0-9])")
 INN = re.compile(r"(?<![A-Za-z0-9])\d{10}(?![A-Za-z0-9])|(?<![A-Za-z0-9])\d{12}(?![A-Za-z0-9])")
 SNILS = re.compile(r"(?<![A-Za-z0-9])\d{3}[\s-]?\d{3}[\s-]?\d{3}[\s-]?\d{2}(?![A-Za-z0-9])")
+SOLVED = "Как уже решено в проекте"
 CARD_FIELDS = {
     "Маршрут": "мелочь, правка или фича",
+    "Как уже решено в проекте": "что нашёл и где; архитектурное, костыль или не уверен и почему; либо «похожего нет»",
     "Готово, когда": "результат, который можно проверить",
     "Не входит": "что не делаем",
     "Решения человека": "кто, когда и что решил, или «не понадобились»",
@@ -545,6 +547,9 @@ def check_card(workspace):
     if not (Path(workspace) / "task.md").is_file():
         return ["Нет карточки task.md: заведи задачу командой start"]
     errors = [f"task.md: не заполнено «{field}»" for field in CARD_FIELDS if not card_value(workspace, field)]
+    found = card_value(workspace, SOLVED)
+    if found and not re.search(r"архитектурн|костыл|не уверен|похожего нет", found, re.I):
+        errors.append(f"task.md: у «{SOLVED}» нет оценки: напиши «архитектурное», «костыль» или «не уверен» и почему, либо «похожего нет»")
     exceptions = task_exceptions(workspace)
     if exceptions and not re.search(r"\d{4}-\d{2}-\d{2}", exceptions):
         errors.append(f"task.md: у «{EXCEPTIONS}» нет даты ГГГГ-ММ-ДД; запиши, что разрешено, кто и когда разрешил")
