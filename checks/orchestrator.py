@@ -2,20 +2,21 @@ import json
 import re
 import shlex
 import subprocess
-from datetime import date
 from pathlib import Path
 
-from checks_core import AGREEMENT_FIELDS, CARD_FIELDS, SECTIONS, agreements, conflict_cards, conflict_texts, load_json, project_root, project_sections, run_checks, section_mark, task_exceptions
+from checks_core import AGREEMENT_FIELDS, SECTIONS, agreements, conflict_cards, conflict_texts, load_json, project_root, project_sections, run_checks, section_mark, task_exceptions
+from tracking import add_tables, epic_of, find_row, is_epic, new_card, next_mark, on_stage, one_line, row_title, set_row, small
 
 STAGES = ("init", "after-a", "after-e", "package")
+ASK = "ask"
 STEP_FOR_STAGE = {"init": "0", "after-a": "A", "after-e": "E", "package": "Z"}
 FORBIDDEN_UNTIL = {
+    "ask": "человеку о задаче ещё не пиши",
     "init": "проект не подключён, задачи не заводи",
     "after-a": "тесты и код не пиши",
     "after-e": "на ревью не отдавай",
     "package": "не говори «готово» и «можно отдавать», назови, что осталось",
 }
-INDEX_HEADER = "# Задачи\n\n| Задача | Статус | Дата | Следующее действие |\n|---|---|---|---|\n"
 
 
 def write_json(path, value):
@@ -55,16 +56,12 @@ def is_init(workspace):
     return Path(workspace).name == "init"
 
 
-def one_line(value):
-    return " ".join(value.replace("|", "/").split())
-
-
 def project_connected(workspace):
     result = load_json(project_root(workspace) / "tasks" / "init" / "runs" / "init.json", {})
     return bool(result.get("passed"))
 
 
-def start_task(workspace, title=None, request=None):
+def start_task(workspace, title=None, request=None, epic=None):
     """Заводит задачу целиком или не создаёт ничего: папка без карточки задачей не считается."""
     workspace = Path(workspace)
     if is_init(workspace):
@@ -77,14 +74,14 @@ def start_task(workspace, title=None, request=None):
             "Задача не заведена: проект не подключён. Обязательно сначала подключение по pipelines/init.md, его проверка:\n"
             + command("next", init, "init")
         )
+    project = project_root(workspace)
+    epic = epic_of(workspace, epic)
     card = workspace / "task.md"
     request_path = workspace / "request.txt"
-    index = workspace.parent / "index.md"
     saved_request = request_path.read_text(encoding="utf-8").strip() if request_path.is_file() else ""
-    index_text = index.read_text(encoding="utf-8") if index.is_file() else INDEX_HEADER
-    listed = re.search(rf"(?m)^\|\s*{re.escape(workspace.name)}\s*[:|]", index_text)
-    title = one_line(title or "")
-    request = (request or "").strip()
+    listed = find_row(project, workspace.name)
+    title = one_line(title or "") or (row_title(listed) if epic else "")
+    request = (request or "").strip() or (f"{title}." if epic else "")
     missing = []
     if not title and not (card.is_file() and listed):
         missing.append("--title")
@@ -92,16 +89,18 @@ def start_task(workspace, title=None, request=None):
         missing.append("--request")
     if missing:
         raise ValueError(f"Задача не заведена: нет {' и '.join(missing)}. Нужны название и слова человека дословно")
+    fresh = not card.is_file()
     scaffold(workspace)
     if not saved_request:
         request_path.write_text(request + "\n", encoding="utf-8")
-    if not card.is_file():
-        lines = [f"# Задача {workspace.name}: {title}", "", "- Запрос: дословно в `request.txt`"]
-        lines += [f"- {field}: <{hint}>" for field, hint in CARD_FIELDS.items()]
-        card.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    if not listed:
-        row = f"| {workspace.name}: {title} | анализ | {date.today().isoformat()} | Ответить на восемь вопросов и заполнить карточку |\n"
-        index.write_text(index_text.rstrip("\n") + "\n" + row, encoding="utf-8")
+    if fresh:
+        card.write_text(new_card(workspace.name, title, epic), encoding="utf-8")
+    if not is_epic(workspace):
+        add_tables(workspace, epic)
+    if not listed or (epic and fresh):
+        set_row(project, workspace.name, title=title, status="анализ", who="агент", action="проверить запуском" if epic else "посмотреть проект")
+    if epic and fresh:
+        set_row(project, epic, status="разработка", who="агент", action=f"часть «{title}»")
     return workspace
 
 
@@ -145,7 +144,7 @@ def command(name, workspace, stage=None, repo=None, base=None):
         parts += ["J", shlex.quote(str(Path(workspace) / "review.md"))]
     if stage:
         parts += ["--stage", stage]
-    if name != "holes":
+    if name != "holes" and stage != ASK:
         parts += ["--repo", shlex.quote(str(repo)) if repo else "<репозиторий>"]
         if stage != "init":
             parts += ["--base", shlex.quote(str(base)) if base else "<SHA>"]
@@ -160,12 +159,21 @@ def next_action(workspace, done, repo=None, base=None):
             return f"Дальше обязательно: покажи «ты здесь». Каждая задача, даже мелкий баг, начинается с карточки:\npython3 checks/run.py start {task} --title '<название>' --request '<слова человека дословно>'"
         return "Дальше обязательно: заверши подключение по pipelines/init.md и проверь его:\n" + command("next", workspace, "init", repo)
     if done == "start":
-        return "Дальше обязательно: покажи человеку открытые дыры:\n" + command("holes", workspace)
-    if done == "holes":
+        return "Дальше обязательно: прочитай открытые вопросы проекта. Человеку потом назови только те, что касаются этой задачи:\n" + command("holes", workspace)
+    if done in {"holes", "mark"}:
+        # Отметка на поздних этапах не возвращает к разбору: дальше ведёт сам этап.
+        if step_done(workspace, "A"):
+            return ""
+        return next_mark(workspace) or "Разбор записан. Дальше обязательно: проверь его, до ответа «Проверки пройдены» человеку о задаче не пиши:\n" + command("next", workspace, ASK)
+    if done == ASK:
+        confirm = "Запусти, до ответа «Проверки пройдены» тесты и код не пиши:\n" + command("next", workspace, "after-a", repo, base)
+        if small(workspace):
+            return "Дальше обязательно: скажи человеку одним коротким сообщением, что нашёл и «Готово, когда» (текст — pipelines/change.md, А8), и заполни карточку. Есть вопрос — дождись ответа, нет — продолжай. " + confirm
         return (
-            "Дальше обязательно: ответь на восемь вопросов по skills/scale/SKILL.md, посмотри и оцени, как похожее уже решено в продукте (pipelines/change.md, А1–А2), озвучь это человеку, заполни карточку task.md, покажи её человеку и запусти:\n"
-            + command("next", workspace, "after-a", repo, base)
-            + "\nДо ответа «Проверки пройдены» тесты и код не пиши."
+            "Дальше обязательно: напиши человеку по уровням, что нашёл, и задай вопросы (текст — pipelines/change.md, А6). Дождись ответов.\n"
+            "Получил ответы — покажи «Готово, когда» (А7) и отметь, что ждёшь «да»:\n"
+            f"python3 checks/run.py status {shlex.quote(str(workspace))} 'ждёт «да»' --who '<кто>' --next 'подтвердить «Готово, когда»'\n"
+            "Получил «да» — запиши в карточку, кто и когда его сказал, и закрой уровни до кода командой mark --result --where. " + confirm
         )
     if done == "after-a":
         return "Теперь можно писать тесты, потом код. После кода обязательно:\n" + command("next", workspace, "after-e", repo, base)
@@ -174,21 +182,29 @@ def next_action(workspace, done, repo=None, base=None):
     if done == "J":
         return "Дальше обязательно: оформи package.md и запусти:\n" + command("next", workspace, "package", repo, base)
     if done == "package":
-        return "Появился документ, закрыли или нашли открытый вопрос — поправь пометку в карте проекта и скажи об этом человеку.\nЗадачу можно отдавать разработчику. Перед слиянием или выкаткой обязательно:\n" + command("merge-gate", workspace, None, repo, base)
+        return "Скажи человеку, что готово, что изменилось на карте проекта и что не проверено (текст — pipelines/change.md, шаг З).\nЗадачу можно отдавать разработчику. Перед слиянием или выкаткой обязательно:\n" + command("merge-gate", workspace, None, repo, base)
     return ""
+
+
+def step_done(workspace, step_id):
+    steps = load_json(Path(workspace) / "steps.json", []) or []
+    return any(step.get("step") == step_id and step.get("status") == "done" for step in steps)
 
 
 def stop_action(workspace, stage, repo=None, base=None):
     return f"Стоп: {FORBIDDEN_UNTIL[stage]}. Исправь названное выше и повтори:\n" + command("next", workspace, stage, repo, base)
 
 
-def next_stage(workspace, stage, repo=None, base=None, skip=None, attempt=1, approved_by=None, approved_at=None, skip_reason=None, history=False):
+def next_stage(workspace, stage, repo=None, base=None, skip=None, attempt=1, approved_by=None, approved_at=None, skip_reason=None, history=False, who="человек"):
     workspace = Path(workspace)
     result = run_checks(workspace, stage, repo, base, history=history, skip=skip, attempt=attempt, approved_by=approved_by, approved_at=approved_at, skip_reason=skip_reason)
     if not result["passed"]:
         return result
     evidence = workspace / "runs" / f"{result['stage']}.json"
     write_json(evidence, result)
+    result["notes"] = on_stage(workspace, stage, who)
+    if stage == ASK:
+        return result
     steps_path = workspace / "steps.json"
     steps = json.loads(steps_path.read_text(encoding="utf-8"))
     current_step = STEP_FOR_STAGE[stage]
@@ -245,6 +261,7 @@ def record_step(workspace, step_id, evidence, repo=None, base=None):
     else:
         raise ValueError(f"Неизвестный шаг: {step_id}")
     write_json(steps_path, steps)
+    on_stage(workspace, step_id)
 
 
 def record_holes(workspace):

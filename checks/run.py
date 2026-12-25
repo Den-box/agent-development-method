@@ -9,8 +9,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from checks_core import run_checks
 from orchestrator import is_init, next_action, next_stage, project_map, record_holes, record_step, rules, start_task, stop_action
+from tracking import early_part, epic, in_work, judge, levels, mark, set_status, task_list
 
-CHECK_NAMES = ("request", "tests", "steps", "sensitive", "invisible", "agents", "conflicts", "impact", "worktree", "environment_init", "storage_init", "work_mode", "code_before_a", "review_head", "package_impact", "project_map", "card", "agreements")
+CHECK_NAMES = ("request", "tests", "steps", "sensitive", "invisible", "agents", "conflicts", "impact", "worktree", "environment_init", "storage_init", "work_mode", "code_before_a", "review_head", "package_impact", "project_map", "card", "agreements", "answers", "dive", "levels")
+
+# Флаги команды judge по порядку вопросов FACTS.
+JUDGE_FACTS = ("--elsewhere", "--access", "--refusal", "--tests", "--why")
 
 
 def common(parser):
@@ -31,9 +35,34 @@ def main():
     start.add_argument("workspace", type=Path)
     start.add_argument("--title", help="название задачи одной строкой")
     start.add_argument("--request", help="слова человека дословно")
+    start.add_argument("--epic", help="имя эпика, если берёшь его часть")
+    mark_parser = sub.add_parser("mark", help="отметка в карточке: погружение или уровень")
+    mark_parser.add_argument("workspace", type=Path)
+    mark_parser.add_argument("name")
+    for name in ("--result", "--where", "--skip", "--need"):
+        mark_parser.add_argument(name)
+    judge_parser = sub.add_parser("judge", help="оценка найденного решения по пяти фактам")
+    judge_parser.add_argument("workspace", type=Path)
+    for name in ("--solution", "--where", *JUDGE_FACTS, "--proof", "--none"):
+        judge_parser.add_argument(name)
+    levels_parser = sub.add_parser("levels", help="подставить уровни по восьми вопросам")
+    levels_parser.add_argument("workspace", type=Path)
+    epic_parser = sub.add_parser("epic", help="разделить задачу на части")
+    epic_parser.add_argument("workspace", type=Path)
+    epic_parser.add_argument("--done")
+    epic_parser.add_argument("--together")
+    epic_parser.add_argument("--part", action="append", default=[])
+    status_parser = sub.add_parser("status", help="статус, которого команды не видят")
+    status_parser.add_argument("workspace", type=Path)
+    status_parser.add_argument("status")
+    status_parser.add_argument("--who", default="—")
+    status_parser.add_argument("--next", default="—")
+    tasks_parser = sub.add_parser("tasks", help="все задачи и эпики проекта")
+    tasks_parser.add_argument("workspace", type=Path)
     next_parser = sub.add_parser("next")
     next_parser.add_argument("workspace", type=Path)
-    next_parser.add_argument("--stage", required=True, choices=("init", "after-a", "after-e", "package"))
+    next_parser.add_argument("--stage", required=True, choices=("init", "ask", "after-a", "after-e", "package"))
+    next_parser.add_argument("--who", default="человек", help="кто отвечает на вопросы")
     common(next_parser)
     rules_parser = sub.add_parser("rules")
     rules_parser.add_argument("workspace", type=Path)
@@ -52,24 +81,46 @@ def main():
     common(gate)
     check = sub.add_parser("check")
     check.add_argument("workspace", type=Path)
-    check.add_argument("--stage", choices=("init", "after-a", "after-e", "package"), default="package")
+    check.add_argument("--stage", choices=("init", "ask", "after-a", "after-e", "package"), default="package")
     common(check)
     args = parser.parse_args()
     try:
         if args.command == "start":
-            workspace = start_task(args.workspace, args.title, args.request)
+            workspace = start_task(args.workspace, args.title, args.request, args.epic)
             print(f"Рабочая папка создана: {workspace}" if is_init(workspace) else f"Карточка задачи создана: {workspace / 'task.md'}")
             if not is_init(workspace):
                 print(rules(workspace))
+                if early_part(workspace):
+                    print(early_part(workspace))
             print(next_action(workspace, "start"))
             return 0
-        if args.command in {"rules", "map"}:
+        if args.command in {"rules", "map", "tasks"}:
             if not args.workspace.is_dir():
                 raise ValueError(f"нет папки проекта: {args.workspace}")
-            print(rules(args.workspace) if args.command == "rules" else project_map(args.workspace))
+            print({"rules": rules, "map": project_map, "tasks": task_list}[args.command](args.workspace))
+            if args.command == "rules" and args.workspace.parent.name != "tasks":
+                print(in_work(args.workspace))
+            return 0
+        if args.command in {"mark", "judge", "levels", "epic"}:
+            if args.command == "mark":
+                print(mark(args.workspace, args.name, args.result, args.where, args.skip, args.need))
+            elif args.command == "judge":
+                facts = [getattr(args, name.strip("-")) for name in JUDGE_FACTS]
+                print(judge(args.workspace, args.solution, args.where, facts, args.proof, args.none))
+            elif args.command == "levels":
+                print(levels(args.workspace))
+            else:
+                print(epic(args.workspace, args.done, args.together, args.part))
+            action = next_action(args.workspace, "mark")
+            if action:
+                print(action)
+            return 0
+        if args.command == "status":
+            set_status(args.workspace, args.status, args.who, args.next)
+            print(f"Статус: {args.status}")
             return 0
         if args.command == "next":
-            result = next_stage(args.workspace, args.stage, args.repo, args.base, args.skip_check, args.attempt, args.approved_by, args.approved_at, args.skip_reason, history=args.history)
+            result = next_stage(args.workspace, args.stage, args.repo, args.base, args.skip_check, args.attempt, args.approved_by, args.approved_at, args.skip_reason, history=args.history, who=args.who)
         elif args.command == "holes":
             print(record_holes(args.workspace))
             if not is_init(args.workspace):
@@ -98,6 +149,8 @@ def main():
     for warning in result.get("warnings", []):
         print(f"warning: {warning}")
     print("Проверки пройдены" if result["passed"] else "Есть непройденные проверки")
+    for note in result.get("notes", []):
+        print(note)
     if args.command in {"next", "merge-gate"} and not is_init(args.workspace):
         print(rules(args.workspace))
     if args.command == "next":

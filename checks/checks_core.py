@@ -36,10 +36,8 @@ PHONE = re.compile(r"(?<![A-Za-z0-9])(?:\+7|8)[\s(]?\d{3}[)\s-]?\d{3}[\s-]?\d{2}
 CARD = re.compile(r"(?<![A-Za-z0-9])(?:\d[ -]?){13,19}(?![A-Za-z0-9])")
 INN = re.compile(r"(?<![A-Za-z0-9])\d{10}(?![A-Za-z0-9])|(?<![A-Za-z0-9])\d{12}(?![A-Za-z0-9])")
 SNILS = re.compile(r"(?<![A-Za-z0-9])\d{3}[\s-]?\d{3}[\s-]?\d{3}[\s-]?\d{2}(?![A-Za-z0-9])")
-SOLVED = "Как уже решено в проекте"
 CARD_FIELDS = {
     "Маршрут": "мелочь, правка или фича",
-    "Как уже решено в проекте": "что нашёл и где; архитектурное, костыль или не уверен и почему; либо «похожего нет»",
     "Готово, когда": "результат, который можно проверить",
     "Не входит": "что не делаем",
     "Решения человека": "кто, когда и что решил, или «не понадобились»",
@@ -59,6 +57,7 @@ DOCUMENT_SECTIONS = {
 AGREEMENT_FIELDS = ("Делаю сам", "Сначала спрашиваю", "Готовлю, отправляет человек", "Никогда", "Кого спрашивать", "Правила компании", "Согласовано")
 QUESTION_IDS = [str(index) for index in range(1, 9)]
 STAGE_STEPS = {
+    "ask": ["0"],
     "after-a": ["0"],
     "after-e": ["0", "A"],
     "package": ["0", "A", "E", "J"],
@@ -112,6 +111,18 @@ def full_sha(repo, sha):
     return subprocess.check_output(["git", "-C", str(repo), "rev-parse", sha], encoding="utf-8", errors="replace").strip()
 
 
+def impact_answers(workspace):
+    """Ответы на восемь вопросов: номер → ответ. «да» и «нет» принимаются наравне с yes и no."""
+    impact = load_json(Path(workspace) / "impact.json", {}) or {}
+    words = {"да": "yes", "нет": "no"}
+    found = {}
+    for answer in impact.get("answers", []):
+        question = str(answer.get("question", "")).split(".")[0].strip()
+        value = str(answer.get("answer", "")).strip().lower()
+        found[question] = {**answer, "question": question, "answer": words.get(value, value)}
+    return found
+
+
 def check_request(workspace, stage="package"):
     workspace = Path(workspace)
     errors = []
@@ -148,8 +159,7 @@ def check_request(workspace, stage="package"):
         if not matched:
             errors.append(f"{requirement.get('id', '<без ID>')}: источник не найден в запросе")
         if requirement.get("restored") and stage in {"after-a", "after-e"}:
-            impact = load_json(workspace / "impact.json", {})
-            has_yes = any(answer.get("answer") == "yes" for answer in impact.get("answers", []))
+            has_yes = any(answer.get("answer") == "yes" for answer in impact_answers(workspace).values())
             if has_yes and not requirement.get("approved_by"):
                 errors.append(f"{requirement.get('id', '<без ID>')}: восстановленный критерий не подтверждён человеком до тестов")
     errors.extend(f"Запрос без Т-N: {sentence}" for sentence in remaining)
@@ -547,9 +557,10 @@ def check_card(workspace):
     if not (Path(workspace) / "task.md").is_file():
         return ["Нет карточки task.md: заведи задачу командой start"]
     errors = [f"task.md: не заполнено «{field}»" for field in CARD_FIELDS if not card_value(workspace, field)]
-    found = card_value(workspace, SOLVED)
-    if found and not re.search(r"архитектурн|костыл|не уверен|похожего нет", found, re.I):
-        errors.append(f"task.md: у «{SOLVED}» нет оценки: напиши «архитектурное», «костыль» или «не уверен» и почему, либо «похожего нет»")
+    decision = card_value(workspace, "Решения человека")
+    asked = any(answer.get("answer") == "yes" for answer in impact_answers(workspace).values())
+    if decision and asked and not re.search(r"\d{4}-\d{2}-\d{2}", decision):
+        errors.append("task.md: у «Решения человека» нет даты ГГГГ-ММ-ДД. Есть «да» на восемь вопросов — покажи «Готово, когда», дождись «да» человека и запиши, кто и когда его сказал")
     exceptions = task_exceptions(workspace)
     if exceptions and not re.search(r"\d{4}-\d{2}-\d{2}", exceptions):
         errors.append(f"task.md: у «{EXCEPTIONS}» нет даты ГГГГ-ММ-ДД; запиши, что разрешено, кто и когда разрешил")
@@ -571,14 +582,24 @@ def layer_disabled(workspace, document):
     return bool(statuses) and all(status == "отключён" for status in statuses)
 
 
+def levels_written(workspace, question):
+    """Закрытый уровень уже говорит, что решено и где записано: второй раз в impact.json это не нужно."""
+    from tracking import CLOSED, LEVELS, OPEN, UNTOUCHED, read_table, sections_for
+
+    states = {row[0]: row[1] for row in read_table(Path(workspace) / "task.md", LEVELS) or []}
+    before = [states.get(SECTIONS[number - 1]) for number in sections_for(question) if number <= 5]
+    after = [states.get(SECTIONS[number - 1]) for number in sections_for(question) if number > 5]
+    # «Да» на вопрос и «не задевает» на всех его уровнях спорят друг с другом: хотя бы один уровень должен отвечать.
+    return all(state in {CLOSED, UNTOUCHED} for state in before) and (CLOSED in before or bool({OPEN, CLOSED} & set(after)))
+
+
 def check_impact(workspace, repo=None, base=None):
     workspace = Path(workspace)
     impact = load_json(workspace / "impact.json")
     if impact is None:
         return ["Нет impact.json с ответами на восемь вопросов"]
-    answers = impact.get("answers", [])
     errors = []
-    by_id = {answer.get("question"): answer for answer in answers}
+    by_id = impact_answers(workspace)
     cards = [card for text in conflict_texts(workspace) for card in conflict_cards(text)]
     for question in QUESTION_IDS:
         answer = by_id.get(question)
@@ -618,8 +639,8 @@ def check_impact(workspace, repo=None, base=None):
                 solution = re.search(r"(?m)^Решение:\s*(.+)$", body)
                 if not solution or not solution.group(1).strip().lower().startswith(("закрыть сейчас", "записать", "принять")):
                     errors.append(f"{hole}: решение должно начинаться со слов закрыть сейчас, записать или принять")
-        else:
-            errors.append(f"Вопрос {question}: укажи doc или hole; документ: {document}; скилл: {skill}")
+        elif not levels_written(workspace, question):
+            errors.append(f"Вопрос {question}: закрой его уровни в карточке или укажи doc либо hole; документ: {document}; скилл: {skill}")
     if repo and base:
         changed = subprocess.run(["git", "-C", str(repo), "diff", "--name-only", f"{base}...HEAD"], capture_output=True, encoding="utf-8", errors="replace", check=True).stdout.splitlines()
         allowed = set(impact.get("files", []))
@@ -630,13 +651,12 @@ def check_impact(workspace, repo=None, base=None):
 
 
 def check_package_impact(workspace):
-    impact = load_json(Path(workspace) / "impact.json", {})
     package_path = Path(workspace) / "package.md"
     if not package_path.is_file():
         return []
     text = package_path.read_text(encoding="utf-8")
     errors = []
-    for answer in impact.get("answers", []):
+    for answer in impact_answers(workspace).values():
         if answer.get("answer") != "yes":
             continue
         question = answer.get("question")
@@ -841,8 +861,15 @@ def check_code_before_a(workspace, repo, base):
 def run_checks(workspace, stage="package", repo=None, base=None, history=False, skip=None, attempt=1, approved_by=None, approved_at=None, skip_reason=None):
     if attempt not in {1, 2, 3}:
         raise ValueError("attempt должен быть 1, 2 или 3")
+    from tracking import check_dive, check_levels, unanswered
+
     workspace = Path(workspace)
     checks = {}
+    if stage in {"ask", "after-a"}:
+        checks["answers"] = [f"Вопрос {question}: нет ответа да/нет с доказательством в impact.json" for question in unanswered(impact_answers(workspace))]
+        checks["dive"] = check_dive(workspace)
+    if stage in {"ask", "after-a", "package"}:
+        checks["levels"] = check_levels(workspace, stage)
     if stage in {"after-a", "package"}:
         checks["request"] = check_request(workspace, stage)
         checks["work_mode"] = check_work_mode(workspace)

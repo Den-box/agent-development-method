@@ -1,0 +1,300 @@
+"""Трекинг: погружение, уровни, эпик и карта держатся на командах, а не на памяти модели."""
+import json
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+METHOD = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(METHOD / "checks"))
+sys.path.insert(0, str(METHOD / "scripts"))
+
+from checks_core import CARD_FIELDS, SCALE_LAYERS, SECTIONS
+from tracking import DIVE, FACTS, HEADERS, LEVELS, STATUSES, TASK_DIVE, read_index, read_table, sections_for, table
+
+LINK = "https://docs.example.test/page"
+FOUND_AT = ("--elsewhere", "да, main.py", "--access", "да, main.py", "--refusal", "да, main.py", "--tests", "да, test.py", "--why", "да, README")
+
+
+class TrackingTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.project = Path(self.temp.name) / "projects" / "demo"
+        self.tasks = self.project / "tasks"
+        connected = self.tasks / "init" / "runs" / "init.json"
+        connected.parent.mkdir(parents=True)
+        connected.write_text(json.dumps({"passed": True}), encoding="utf-8")
+        self.task = self.tasks / "cancel"
+        self.ok("start", self.task, "--title", "Отмена заказа", "--request", "Пусть покупатель отменяет заказ сам.")
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def run_command(self, *args):
+        result = subprocess.run([sys.executable, str(METHOD / "checks" / "run.py"), *map(str, args)], cwd=METHOD, capture_output=True)
+        return result.returncode, (result.stdout + result.stderr).decode("utf-8", errors="replace")
+
+    def ok(self, *args):
+        code, output = self.run_command(*args)
+        self.assertEqual(0, code, output)
+        return output
+
+    def refuse(self, text, *args):
+        code, output = self.run_command(*args)
+        self.assertNotEqual(0, code, output)
+        self.assertIn(text, output)
+        return output
+
+    def state(self, name, task=None):
+        path = (task or self.task) / "task.md"
+        rows = (read_table(path, DIVE) or []) + (read_table(path, LEVELS) or [])
+        return next(row for row in rows if row[0] == name)
+
+    def answer(self, yes=(), task=None):
+        answers = [{"question": n, "answer": "да" if n in yes else "нет", "evidence": "main.py"} for n in range(1, 9)]
+        ((task or self.task) / "impact.json").write_text(json.dumps({"answers": answers, "files": ["main.py"]}, ensure_ascii=False), encoding="utf-8")
+
+    def dive(self, task=None, research=True):
+        task = task or self.task
+        self.ok("holes", task)
+        if self.state("Посмотрел проект", task)[1] == "не начато":
+            self.ok("mark", task, "Посмотрел проект", "--result", "отмены нет", "--where", "main.py")
+            self.ok("mark", task, "Таск или эпик", "--result", "таск: результат один")
+        self.ok("mark", task, "Проверил запуском", "--result", "открывается чужой заказ", "--where", "GET /orders/2")
+        self.ok("judge", task, "--solution", "Заказ по номеру", "--where", "main.py", *FOUND_AT)
+        if research:
+            self.ok("mark", task, "Ресерч", "--result", "нужна ссылка с ключом", "--where", LINK)
+
+    def split(self):
+        self.ok("mark", self.task, "Посмотрел проект", "--result", "страницы и оплаты нет", "--where", "main.py")
+        self.ok("mark", self.task, "Ресерч", "--skip", "части видны из проекта")
+        return self.ok("epic", self.task, "--done", "покупатель отменил заказ сам", "--together", "весь путь, во второй части",
+                       "--part", "check: Отмена с проверкой", "--part", "page: Страница; после check", "--part", "refund: Возврат денег")
+
+    def agree(self):
+        card = self.task / "task.md"
+        card.write_text(re.sub(r"(?m)^- Решения человека:.*$", "- Решения человека: Саша согласился, 2026-12-25", card.read_text(encoding="utf-8")), encoding="utf-8")
+
+    # погружение
+
+    def test_card_has_place_for_dive_from_the_first_minute(self):
+        self.assertEqual(list(TASK_DIVE), [row[0] for row in read_table(self.task / "task.md", DIVE)])
+        self.assertEqual({"не начато"}, {row[1] for row in read_table(self.task / "task.md", DIVE)})
+
+    def test_human_is_not_told_before_dive_and_levels(self):
+        output = self.refuse("человеку о задаче ещё не пиши", "next", self.task, "--stage", "ask")
+        for name in TASK_DIVE:
+            self.assertIn(f"не отмечено «{name}»", output)
+        self.assertIn("нет уровней", output)
+        self.dive()
+        self.answer(yes=(3,))
+        self.ok("levels", self.task)
+        self.refuse("«Системная аналитика»: не записано, что нужно", "next", self.task, "--stage", "ask")
+
+    def test_mark_without_place_is_a_guess(self):
+        self.refuse("Без места отметка — догадка", "mark", self.task, "Посмотрел проект", "--result", "всё ясно")
+        self.refuse("Без места отметка — догадка", "mark", self.task, "Посмотрел проект", "--result", "всё ясно", "--where", "<файл>")
+        self.refuse("ровно одно", "mark", self.task, "Посмотрел проект", "--result", "<что есть>", "--where", "main.py")
+        self.refuse("пропустить нельзя", "mark", self.task, "Посмотрел проект", "--skip", "некогда")
+        self.refuse("в карточке нет строки", "mark", self.task, "Подумал", "--result", "да", "--where", "голова")
+        self.assertEqual("не начато", self.state("Посмотрел проект")[1])
+
+    def test_verdict_follows_facts_not_impression(self):
+        def judge(*args):
+            return self.ok("judge", self.task, "--solution", "Заказ по номеру", "--where", "main.py", *args)
+
+        self.assertIn("Вывод: архитектурное", judge(*FOUND_AT))
+        self.assertIn("Вывод: не уверен", judge(*FOUND_AT[:-1], "нет"))
+        self.assertIn("Вывод: костыль, падает с 500", judge(*FOUND_AT[:-1], "нет", "--proof", "падает с 500"))
+        self.assertEqual(1, len(read_table(self.task / "task.md", "Найденные решения")))
+        self.refuse("Места нет — значит «нет»", "judge", self.task, "--solution", "Другое", "--where", "main.py", "--elsewhere", "да", *FOUND_AT[2:])
+        self.refuse("начни ответ", "judge", self.task, "--solution", "Другое", "--where", "main.py", "--elsewhere", "кажется", *FOUND_AT[2:])
+        self.refuse("ставится командой judge", "mark", self.task, "Оценил решения", "--result", "хорошее", "--where", "main.py")
+
+    def test_research_is_mandatory_when_project_is_not_enough(self):
+        self.dive(research=False)
+        self.answer(yes=(6,))
+        self.refuse("денег, доступа", "mark", self.task, "Ресерч", "--skip", "и так ясно")
+        self.refuse("ссылка на первоисточник", "mark", self.task, "Ресерч", "--result", "я знаю", "--where", "по памяти")
+        self.answer(yes=(2,))
+        self.ok("mark", self.task, "Ресерч", "--skip", "есть хороший образец")
+        self.ok("judge", self.task, "--solution", "Ещё одно", "--where", "main.py", *FOUND_AT[:-1], "нет")
+        self.ok("levels", self.task)
+        self.refuse("Ресерч обязателен: решение нельзя просто повторить: Ещё одно", "next", self.task, "--stage", "ask")
+        self.ok("mark", self.task, "Ресерч", "--result", "проверить не смог: нет интернета", "--where", "WebSearch недоступен")
+        self.assertNotIn("Ресерч", self.run_command("next", self.task, "--stage", "ask")[1])
+
+    # уровни
+
+    def test_levels_come_from_the_scale_table(self):
+        scale = (METHOD / "skills" / "scale" / "SKILL.md").read_text(encoding="utf-8")
+        for question in SCALE_LAYERS:
+            self.assertRegex(scale, rf"(?m)^\s*\| {question}\. ")
+            self.assertTrue(sections_for(question))
+        self.assertEqual([1, 2], sections_for("1"))
+        self.assertEqual([5, 9], sections_for("8"))
+        self.dive()
+        self.answer(yes=(1, 3))
+        self.ok("levels", self.task)
+        states = {row[0]: row[1] for row in read_table(self.task / "task.md", LEVELS)}
+        self.assertEqual(list(SECTIONS), list(states))
+        self.assertEqual({"Бизнес-анализ", "Продуктовая аналитика", "Системная аналитика", "Код и ревью", "Сборка и тесты"}, {name for name, state in states.items() if state == "открыт"})
+        self.assertEqual({"Дизайн-макеты", "Архитектура"}, {name for name, state in states.items() if state == "не задевает"})
+        self.assertEqual({"Стенд и приёмка", "Выкатка", "Наблюдение", "Сопровождение"}, {name for name, state in states.items() if state == "решить"})
+
+    def test_small_bug_touches_code_and_tests_only(self):
+        self.ok("holes", self.task)
+        self.ok("mark", self.task, "Посмотрел проект", "--result", "проверки нет", "--where", "main.py")
+        self.ok("mark", self.task, "Таск или эпик", "--result", "таск: одна правка")
+        self.ok("mark", self.task, "Проверил запуском", "--result", "ошибка повторилась", "--where", "GET /orders/999")
+        self.ok("judge", self.task, "--none", "main.py")
+        self.ok("mark", self.task, "Ресерч", "--skip", "мелкая правка")
+        self.answer()
+        self.ok("levels", self.task)
+        self.assertEqual(["Код и ревью", "Сборка и тесты"], [row[0] for row in read_table(self.task / "task.md", LEVELS) if row[1] == "открыт"])
+        output = self.ok("next", self.task, "--stage", "ask")
+        self.assertIn("одним коротким сообщением", output)
+        self.assertEqual("анализ", read_index(self.project)[1][0]["Статус"])
+
+    def test_levels_refuse_guessing_and_keep_work(self):
+        self.refuse("нет ответа да/нет с доказательством на вопросы: 1, 2, 3, 4, 5, 6, 7, 8", "levels", self.task)
+        self.answer(yes=(3,))
+        self.ok("levels", self.task)
+        self.ok("mark", self.task, "Системная аналитика", "--result", "правила записаны", "--where", "spec.md")
+        self.answer(yes=(3, 5))
+        output = self.run_command("next", self.task, "--stage", "ask")[1]
+        self.assertIn("«Архитектура»: ответы на вопросы изменились", output)
+        self.ok("levels", self.task)
+        self.assertEqual("закрыт", self.state("Системная аналитика")[1])
+        self.assertEqual("открыт", self.state("Архитектура")[1])
+
+    def test_open_level_blocks_code(self):
+        self.dive()
+        self.answer(yes=(4,))
+        self.ok("levels", self.task)
+        for name in ("Стенд и приёмка", "Выкатка", "Наблюдение", "Сопровождение"):
+            self.ok("mark", self.task, name, "--skip", "не меняется")
+        self.ok("mark", self.task, "Системная аналитика", "--need", "контракт ручки")
+        self.assertIn("Напиши".lower(), self.ok("next", self.task, "--stage", "ask", "--who", "Саша").lower())
+        row = read_index(self.project)[1][0]
+        self.assertEqual(("ждёт ответа", "Саша"), (row["Статус"], row["Кого ждём"]))
+        card = self.task / "task.md"
+        text = card.read_text(encoding="utf-8")
+        for field in CARD_FIELDS:
+            text = re.sub(rf"(?m)^- {re.escape(field)}:.*$", f"- {field}: нет", text)
+        card.write_text(text, encoding="utf-8")
+        output = self.run_command("next", self.task, "--stage", "after-a")[1]
+        self.assertIn("«Системная аналитика» открыт: контракт ручки", output)
+        self.assertIn("у «Решения человека» нет даты", output)
+
+    # эпик
+
+    def test_epic_keeps_every_part_and_waits_for_consent(self):
+        output = self.split()
+        self.assertIn("Эпик создан: Отмена заказа\n1. Отмена с проверкой — в очереди\n2. Страница — в очереди\n3. Возврат денег — в очереди", output)
+        self.assertIn("дождись согласия", output)
+        self.refuse("человек ещё не согласился с частями", "start", self.tasks / "check", "--epic", "cancel")
+        self.assertFalse((self.tasks / "check").exists())
+        self.agree()
+        self.refuse("нет части", "start", self.tasks / "other", "--epic", "cancel")
+        self.ok("start", self.tasks / "check", "--epic", "cancel")
+        self.assertEqual("готово", self.state("Таск или эпик", self.tasks / "check")[1])
+        self.assertIn("идёт после «Отмена с проверкой»", self.ok("start", self.tasks / "page", "--epic", "cancel"))
+        self.ok("status", self.tasks / "refund", "отложено", "--next", "решил Саша, 2026-12-25")
+        self.assertIn("3. Возврат денег — отложено, решил Саша, 2026-12-25", self.ok("tasks", self.project))
+        self.refuse("Это эпик", "next", self.task, "--stage", "ask")
+        self.refuse("части ещё не готовы: Отмена с проверкой, Страница", "mark", self.task, "Все части вместе", "--result", "прошёл", "--where", "протокол")
+        for part in ("check", "page"):
+            self.ok("status", self.tasks / part, "слита")
+        self.assertIn("Эпик закрыт", self.ok("mark", self.task, "Все части вместе", "--result", "прошёл путь", "--where", "протокол"))
+        self.assertIn("Эпик: Отмена заказа — закрыт", self.ok("tasks", self.project))
+
+    def test_epic_needs_look_and_at_least_two_parts(self):
+        arguments = ("--done", "готово", "--together", "путь")
+        self.refuse("сначала отметь «Посмотрел проект»", "epic", self.task, *arguments, "--part", "a: А", "--part", "b: Б")
+        self.ok("mark", self.task, "Посмотрел проект", "--result", "нет", "--where", "main.py")
+        self.ok("mark", self.task, "Ресерч", "--skip", "части видны")
+        self.refuse("не меньше двух частей", "epic", self.task, *arguments, "--part", "a: А")
+        self.refuse("такой части выше в списке нет", "epic", self.task, *arguments, "--part", "a: А; после b", "--part", "b: Б")
+        self.refuse("уже занято", "epic", self.task, *arguments, "--part", "a: А", "--part", "a: Б")
+        self.assertNotIn("Эпик", (self.task / "task.md").read_text(encoding="utf-8").splitlines()[0])
+
+    # список и карта
+
+    def test_tasks_show_levels_of_the_part_in_work(self):
+        self.split()
+        self.agree()
+        part = self.tasks / "check"
+        self.ok("start", part, "--epic", "cancel")
+        self.assertIn("☐ Проверил запуском", self.ok("tasks", self.project))
+        self.answer(yes=(3,), task=part)
+        self.ok("levels", part)
+        self.ok("mark", part, "Системная аналитика", "--result", "правила записаны", "--where", "spec.md")
+        output = self.ok("tasks", self.project)
+        self.assertIn("Эпик: Отмена заказа — готово 0 из 3", output)
+        self.assertIn("☑ Системная аналитика: правила записаны", output)
+        self.assertIn("☐ Код и ревью", output)
+        self.assertIn("2. Страница — в очереди, после части 1", output)
+        self.assertNotIn("check", output)
+        self.assertIn("check: Отмена с проверкой — анализ", self.ok("rules", self.project))
+
+    def test_closed_level_changes_project_map(self):
+        from tracking import on_stage
+
+        rows = [[f"{number}. {name}", "—", "—", "—", "есть" if number == 5 else "открытый вопрос"] for number, name in enumerate(SECTIONS, 1)]
+        agents = self.project / "AGENTS.md"
+        agents.write_text("## Карта проекта\n\n" + table(("Раздел", "Как у вас", "Кто", "Как узнаёт", "Пометка"), rows) + "\n\n## Дальше\n", encoding="utf-8")
+        self.answer(yes=(3, 5))
+        self.ok("levels", self.task)
+        self.ok("mark", self.task, "Системная аналитика", "--result", "правила отмены записаны", "--where", "spec.md")
+        self.ok("mark", self.task, "Архитектура", "--result", "ключ в ссылке", "--where", "Саша, 2026-12-25")
+        self.ok("mark", self.task, "Продуктовая аналитика", "--result", "открытый вопрос: возврат", "--where", "conflicts.md, К-3")
+        notes = "\n".join(on_stage(self.task, "package"))
+        self.assertIn("Системная аналитика: был «открытый вопрос», стало «частично, правила отмены записаны»", notes)
+        self.assertNotIn("Продуктовая аналитика", notes)
+        output = self.ok("map", self.project)
+        self.assertIn("4. Системная аналитика — частично, правила отмены записаны", output)
+        self.assertIn("5. Архитектура — есть", output)
+        self.assertIn("2. Продуктовая аналитика — открытый вопрос", output)
+        self.assertIn("## Дальше", agents.read_text(encoding="utf-8"))
+
+    def test_old_index_and_old_card_are_upgraded(self):
+        index = self.tasks / "index.md"
+        index.write_text("# Задачи\n\nПояснение.\n\n| Задача | Статус | Дата | Следующее действие |\n|---|---|---|---|\n| old: Старая | разработка | 2026-12-01 | код |\n", encoding="utf-8")
+        old = self.tasks / "old"
+        old.mkdir()
+        (old / "task.md").write_text("# Задача old: Старая\n\n- Маршрут: мелочь\n", encoding="utf-8")
+        self.ok("start", old, "--request", "Старая задача.")
+        self.assertEqual("не начато", self.state("Посмотрел проект", old)[1])
+        self.assertIn("- Маршрут: мелочь", (old / "task.md").read_text(encoding="utf-8"))
+        self.ok("status", old, "MR открыт")
+        row = read_index(self.project)[1][0]
+        self.assertEqual(("MR открыт", "—"), (row["Статус"], row["Эпик"]))
+        self.assertIn("Пояснение.", index.read_text(encoding="utf-8"))
+        self.refuse("нет статуса", "status", old, "почти готово")
+
+    # тексты и код говорят одно и то же
+
+    def test_texts_match_commands(self):
+        template = METHOD / "templates" / "task.md"
+        self.assertEqual(list(TASK_DIVE), [row[0] for row in read_table(template, DIVE)])
+        self.assertEqual(list(SECTIONS), [row[0] for row in read_table(template, LEVELS)])
+        statuses = (METHOD / "templates" / "statuses.md").read_text(encoding="utf-8")
+        self.assertEqual(list(STATUSES), re.findall(r"(?m)^\| ([^|]+?) \|", statuses)[1:])
+        change = (METHOD / "pipelines" / "change.md").read_text(encoding="utf-8")
+        self.assertEqual([f"А{number}" for number in range(1, 9)], re.findall(r"(?m)^### (А\d)\.", change))
+        self.assertEqual(len(FACTS), len(re.findall(r"(?m)^\d\. .+\?$", change[change.index("### А4"):change.index("### А5")])))
+        self.assertEqual(len(HEADERS[DIVE]), len(HEADERS[LEVELS]))
+
+    def test_every_command_in_agents_exists(self):
+        agents = (METHOD / "AGENTS.md").read_text(encoding="utf-8")
+        names = set(re.findall(r"checks/run\.py ([a-z-]+)", agents))
+        self.assertTrue({"start", "holes", "mark", "epic", "judge", "levels", "next", "record-step", "tasks", "status", "map", "rules"} <= names)
+        for name in names:
+            self.assertEqual(0, self.run_command(name, "--help")[0], name)
+
+
+if __name__ == "__main__":
+    unittest.main()
