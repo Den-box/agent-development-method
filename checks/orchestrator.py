@@ -5,7 +5,7 @@ import subprocess
 from datetime import date
 from pathlib import Path
 
-from checks_core import CARD_FIELDS, conflict_cards, conflict_texts, load_json, project_root, run_checks
+from checks_core import AGREEMENT_FIELDS, CARD_FIELDS, agreements, conflict_cards, conflict_texts, load_json, project_root, run_checks
 
 STAGES = ("init", "after-a", "after-e", "package")
 STEP_FOR_STAGE = {"init": "0", "after-a": "A", "after-e": "E", "package": "Z"}
@@ -103,6 +103,17 @@ def start_task(workspace, title=None, request=None):
         row = f"| {workspace.name}: {title} | анализ | {date.today().isoformat()} | Ответить на восемь вопросов и заполнить карточку |\n"
         index.write_text(index_text.rstrip("\n") + "\n" + row, encoding="utf-8")
     return workspace
+
+
+def rules(workspace):
+    """Договорённости согласованы один раз, поэтому их печатает каждая команда: новая сессия их не помнит."""
+    found = agreements(workspace)
+    path = project_root(workspace) / "AGENTS.md"
+    if not found:
+        return f"Договорённости с человеком не записаны. Прочитай права агента в {path}, если они там есть, и запиши раздел «Договорённости» по templates/project-AGENTS.md. До этого не отправляй код, не меняй стенд и production"
+    lines = ["Договорённости с человеком действуют и сейчас:"]
+    lines += [f"- {field}: {found.get(field, 'НЕ ЗАПИСАНО — спроси человека')}" for field in AGREEMENT_FIELDS]
+    return "\n".join(lines)
 
 
 def command(name, workspace, stage=None, repo=None, base=None):

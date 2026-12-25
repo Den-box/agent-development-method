@@ -42,6 +42,7 @@ CARD_FIELDS = {
     "Не входит": "что не делаем",
     "Решения человека": "кто, когда и что решил, или «не понадобились»",
 }
+AGREEMENT_FIELDS = ("Делаю сам", "Готовлю, отправляет человек", "Не трогаю без отдельного «да»", "Кого спрашивать", "Правила компании", "Согласовано")
 QUESTION_IDS = [str(index) for index in range(1, 9)]
 STAGE_STEPS = {
     "after-a": ["0"],
@@ -620,6 +621,26 @@ def check_package_impact(workspace):
     return errors
 
 
+def agreements(workspace):
+    """Договорённости с человеком из AGENTS.md проекта: поле → текст."""
+    path = project_root(workspace) / "AGENTS.md"
+    text = path.read_text(encoding="utf-8") if path.is_file() else ""
+    section = re.search(r"(?ms)^## Договорённости\s*$(.*?)(?=^## |\Z)", text)
+    if not section:
+        return {}
+    found = {}
+    for field in AGREEMENT_FIELDS:
+        match = re.search(rf"(?m)^- {re.escape(field)}:[ \t]*(.+)$", section.group(1))
+        if match and not re.fullmatch(r"<.*>", match.group(1).strip()):
+            found[field] = match.group(1).strip()
+    return found
+
+
+def check_agreements(workspace):
+    found = agreements(workspace)
+    return [f"AGENTS.md проекта, «Договорённости»: не заполнено «{field}»" for field in AGREEMENT_FIELDS if field not in found]
+
+
 def check_project_map(workspace):
     agents = project_root(workspace) / "AGENTS.md"
     if not agents.is_file():
@@ -803,6 +824,7 @@ def run_checks(workspace, stage="package", repo=None, base=None, history=False, 
         checks["environment_init"] = check_environment_init(workspace, repo)
         checks["storage_init"] = check_storage_init(workspace, repo)
         checks["project_map"] = check_project_map(workspace)
+        checks["agreements"] = check_agreements(workspace)
     allowed_skips = set(checks)
     unknown_skips = set(skip or []) - allowed_skips
     if unknown_skips:

@@ -8,9 +8,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from checks_core import run_checks
-from orchestrator import is_init, next_action, next_stage, record_holes, record_step, start_task, stop_action
+from orchestrator import is_init, next_action, next_stage, record_holes, record_step, rules, start_task, stop_action
 
-CHECK_NAMES = ("request", "tests", "steps", "sensitive", "invisible", "agents", "conflicts", "impact", "worktree", "environment_init", "storage_init", "work_mode", "code_before_a", "review_head", "package_impact", "project_map", "card")
+CHECK_NAMES = ("request", "tests", "steps", "sensitive", "invisible", "agents", "conflicts", "impact", "worktree", "environment_init", "storage_init", "work_mode", "code_before_a", "review_head", "package_impact", "project_map", "card", "agreements")
 
 
 def common(parser):
@@ -35,6 +35,8 @@ def main():
     next_parser.add_argument("workspace", type=Path)
     next_parser.add_argument("--stage", required=True, choices=("init", "after-a", "after-e", "package"))
     common(next_parser)
+    rules_parser = sub.add_parser("rules")
+    rules_parser.add_argument("workspace", type=Path)
     holes = sub.add_parser("holes")
     holes.add_argument("workspace", type=Path)
     record = sub.add_parser("record-step")
@@ -55,17 +57,27 @@ def main():
         if args.command == "start":
             workspace = start_task(args.workspace, args.title, args.request)
             print(f"Рабочая папка создана: {workspace}" if is_init(workspace) else f"Карточка задачи создана: {workspace / 'task.md'}")
+            if not is_init(workspace):
+                print(rules(workspace))
             print(next_action(workspace, "start"))
+            return 0
+        if args.command == "rules":
+            if not args.workspace.is_dir():
+                raise ValueError(f"нет папки проекта: {args.workspace}")
+            print(rules(args.workspace))
             return 0
         if args.command == "next":
             result = next_stage(args.workspace, args.stage, args.repo, args.base, args.skip_check, args.attempt, args.approved_by, args.approved_at, args.skip_reason, history=args.history)
         elif args.command == "holes":
             print(record_holes(args.workspace))
+            if not is_init(args.workspace):
+                print(rules(args.workspace))
             print(next_action(args.workspace, "holes"))
             return 0
         elif args.command == "record-step":
             record_step(args.workspace, args.step, args.evidence, args.repo, args.base)
             print(f"Шаг {args.step} записан")
+            print(rules(args.workspace))
             print(next_action(args.workspace, args.step, args.repo, args.base))
             return 0
         elif args.command == "merge-gate":
@@ -84,6 +96,8 @@ def main():
     for warning in result.get("warnings", []):
         print(f"warning: {warning}")
     print("Проверки пройдены" if result["passed"] else "Есть непройденные проверки")
+    if args.command in {"next", "merge-gate"} and not is_init(args.workspace):
+        print(rules(args.workspace))
     if args.command == "next":
         action = next_action if result["passed"] else stop_action
         print(action(args.workspace, args.stage, args.repo, args.base))

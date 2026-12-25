@@ -12,7 +12,7 @@ METHOD = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(METHOD / "checks"))
 sys.path.insert(0, str(METHOD / "scripts"))
 
-from checks_core import CARD_FIELDS
+from checks_core import AGREEMENT_FIELDS, CARD_FIELDS, check_agreements
 
 REQUEST = "Кнопка «Сохранить» не работает, почини"
 FILLED = "\n".join(f"- {field}: заполнено" for field in CARD_FIELDS) + "\n"
@@ -178,6 +178,39 @@ class TaskLaunchTest(unittest.TestCase):
         self.assertIn("--stage package", output)
         _, output = self.checks("next", self.task, "--stage", "package", "--repo", self.repo, "--base", self.base)
         self.assertIn("не говори «готово»", output)
+
+    def agree(self, push="push и MR"):
+        values = ("ветки и коммиты", push, "прод", "о правилах — Марину", "по пятницам не выкатываем", "владелец, 2026-12-25")
+        lines = "\n".join(f"- {field}: {value}" for field, value in zip(AGREEMENT_FIELDS, values))
+        (self.project / "AGENTS.md").write_text(f"# Проект\n\n## Договорённости\n\n{lines}\n\n## Репозитории\n\n- Делаю сам: не отсюда\n", encoding="utf-8")
+
+    def test_every_command_repeats_agreements(self):
+        self.connect()
+        self.agree()
+        code, output = self.checks("rules", self.project)
+        self.assertEqual(0, code, output)
+        self.assertIn("- Готовлю, отправляет человек: push и MR", output)
+        self.assertNotIn("не отсюда", output)
+        outputs = [self.start()[1], self.checks("holes", self.task)[1], self.after_a()[1]]
+        review = self.task / "review.md"
+        review.write_text(f"{self.base} — проверка", encoding="utf-8")
+        outputs.append(self.checks("record-step", self.task, "J", review, "--repo", self.repo, "--base", self.base)[1])
+        outputs.append(self.checks("merge-gate", self.task, "--repo", self.repo, "--base", self.base)[1])
+        for output in outputs:
+            self.assertIn("- Правила компании: по пятницам не выкатываем", output)
+
+    def test_missing_agreement_is_named(self):
+        self.connect()
+        self.assertIn("не записаны", self.checks("rules", self.project)[1])
+        self.agree(push="<push, MR>")
+        self.assertIn("НЕ ЗАПИСАНО", self.checks("rules", self.project)[1])
+        self.assertEqual(["AGENTS.md проекта, «Договорённости»: не заполнено «Готовлю, отправляет человек»"], check_agreements(self.project / "tasks" / "init"))
+        self.assertEqual(2, self.checks("rules", self.project / "нет-такой")[0])
+
+    def test_project_template_has_agreements(self):
+        template = (METHOD / "templates" / "project-AGENTS.md").read_text(encoding="utf-8")
+        for field in AGREEMENT_FIELDS:
+            self.assertRegex(template, rf"(?m)^- {re.escape(field)}: <.+>$")
 
     def test_template_has_card_fields(self):
         template = (METHOD / "templates" / "task.md").read_text(encoding="utf-8")
