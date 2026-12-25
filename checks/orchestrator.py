@@ -113,6 +113,7 @@ def rules(workspace):
         return f"Договорённости с человеком не записаны. Прочитай права агента в {path}, если они там есть, и запиши раздел «Договорённости» по templates/project-AGENTS.md. До этого не отправляй код, не меняй стенд и production"
     lines = ["Договорённости с человеком действуют и сейчас:"]
     lines += [f"- {field}: {found.get(field, 'НЕ ЗАПИСАНО — спроси человека')}" for field in AGREEMENT_FIELDS]
+    lines.append("Чего нет в списке: нельзя отменить, выходит за этот компьютер или сделано не тобой — сначала спроси")
     exceptions = task_exceptions(workspace)
     if exceptions:
         lines.append(f"Исключение только для этой задачи: {exceptions}. Перед таким действием повтори его человеку")

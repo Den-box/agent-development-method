@@ -180,7 +180,7 @@ class TaskLaunchTest(unittest.TestCase):
         self.assertIn("не говори «готово»", output)
 
     def agree(self, push="push и MR"):
-        values = ("ветки и коммиты", push, "прод", "о правилах — Марину", "по пятницам не выкатываем", "владелец, 2026-12-25")
+        values = ("ветки и коммиты", "прод", push, "чужие пароли", "о правилах — Марину", "по пятницам не выкатываем", "владелец, 2026-12-25")
         lines = "\n".join(f"- {field}: {value}" for field, value in zip(AGREEMENT_FIELDS, values))
         (self.project / "AGENTS.md").write_text(f"# Проект\n\n## Договорённости\n\n{lines}\n\n## Репозитории\n\n- Делаю сам: не отсюда\n", encoding="utf-8")
 
@@ -190,6 +190,8 @@ class TaskLaunchTest(unittest.TestCase):
         code, output = self.checks("rules", self.project)
         self.assertEqual(0, code, output)
         self.assertIn("- Готовлю, отправляет человек: push и MR", output)
+        self.assertIn("- Никогда: чужие пароли", output)
+        self.assertIn("Чего нет в списке: нельзя отменить", output)
         self.assertNotIn("не отсюда", output)
         outputs = [self.start()[1], self.checks("holes", self.task)[1], self.after_a()[1]]
         review = self.task / "review.md"
