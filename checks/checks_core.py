@@ -3,14 +3,18 @@ import re
 import subprocess
 import unicodedata
 import hashlib
+import html
 import shutil
 import tempfile
+import zipfile
 import xml.etree.ElementTree as ET
 from datetime import date
 from pathlib import Path
 
 from check_test_tree import compare_snapshot
 
+OFFICE_SUFFIXES = {".docx", ".docm", ".xlsx", ".xlsm", ".pptx", ".odt", ".ods", ".odp"}
+UNREADABLE_SUFFIXES = {".pdf", ".doc", ".xls", ".ppt"}
 SENSITIVE_EXCLUDED_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"}
 AGENT_TERMS = re.compile(r"агент|методик|пакет|claude|gemini|codex|deepseek|kimi", re.IGNORECASE)
 SECRET_ASSIGNMENT = re.compile(r"(?i)(password|passwd|token|secret|api[_-]?key|private[_-]?key)\s*[:=]\s*([^\s#]+)")
@@ -301,6 +305,9 @@ def history_sensitive_matches(log_text):
 
 def workspace_files(workspace):
     workspace = Path(workspace)
+    if workspace.is_file():
+        yield workspace
+        return
     result = subprocess.run(["git", "-C", str(workspace), "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", "."], capture_output=True, encoding="utf-8", errors="replace")
     found = False
     if result.returncode == 0:
@@ -320,11 +327,34 @@ def workspace_files(workspace):
                 yield path
 
 
+def office_text(path):
+    """Текст документа Office или OpenDocument; None, если файл повреждён или защищён паролем."""
+    try:
+        with zipfile.ZipFile(path) as archive:
+            parts = [archive.read(name).decode("utf-8", errors="replace") for name in archive.namelist() if name.endswith(".xml")]
+    except (zipfile.BadZipFile, RuntimeError, NotImplementedError):
+        return None
+    lines = re.sub(r"</(?:w:p|a:p|si|c|text:p|text:h)>|<(?:w:br|a:br|text:line-break)[^>]*/>", "\n", "\n".join(parts))
+    return html.unescape(re.sub(r"<[^>]+>", "", lines))
+
+
 def read_text(path):
+    if path.suffix.lower() in OFFICE_SUFFIXES:
+        return office_text(path)
     data = path.read_bytes()
     if b"\0" in data:
         return None
     return data.decode("utf-8", errors="replace")
+
+
+def unchecked_documents(workspace):
+    """Документы, текст которых шаблоны не увидели: молчать о них нельзя, иначе «не найдено» читается как «чисто»."""
+    result = []
+    for path in workspace_files(workspace):
+        suffix = path.suffix.lower()
+        if suffix in UNREADABLE_SUFFIXES or (suffix in OFFICE_SUFFIXES and office_text(path) is None):
+            result.append(path.name if path == Path(workspace) else str(path.relative_to(workspace)))
+    return result
 
 
 def check_sensitive(workspace, repo=None, base=None, history=False, include_workspace=True):
@@ -338,9 +368,9 @@ def check_sensitive(workspace, repo=None, base=None, history=False, include_work
     allowed_email = expected.get("email")
     if include_workspace:
         for path in workspace_files(workspace):
-            text = read_text(path)
+            text = None if path.suffix.lower() in UNREADABLE_SUFFIXES else read_text(path)
             if text is not None:
-                findings.extend(sensitive_matches(text, str(path.relative_to(workspace)), allowed_email))
+                findings.extend(sensitive_matches(text, path.name if path == workspace else str(path.relative_to(workspace)), allowed_email))
     if repo and base:
         diff = subprocess.run(["git", "-C", str(repo), "diff", "--unified=0", f"{base}...HEAD"], capture_output=True, encoding="utf-8", errors="replace", check=True).stdout
         added = "\n".join(line[1:] for line in diff.splitlines() if line.startswith("+") and not line.startswith("+++"))
