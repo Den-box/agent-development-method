@@ -10,7 +10,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
 from check_test_tree import write_snapshot
-from checks_core import SCALE_LAYERS, check_agents, check_conflicts, check_impact, check_invisible, check_package_impact, check_project_map, check_request, check_sensitive, check_steps, check_storage_init, check_tests, run_checks
+from checks_core import SCALE_LAYERS, SECTIONS, check_agents, check_conflicts, check_impact, check_invisible, check_package_impact, check_project_map, check_request, check_sensitive, check_steps, check_storage_init, check_tests, run_checks
 
 
 class ChecksTest(unittest.TestCase):
@@ -297,7 +297,7 @@ class ChecksTest(unittest.TestCase):
     def test_project_map_and_package_impact(self):
         documents = ("business-analysis.md", "vision.md", "product.md", "design.md", "spec.md", "Контракт", "architecture.md")
         rows = "\n".join(f"| {name} | источник | создан | проверено | подтверждено |" for name in documents)
-        stages = "\n".join(f"| {number}. Этап | правило | роль | результат | есть |" for number in range(1, 12))
+        stages = "\n".join(f"| {number}. {name} | правило | роль | результат | есть |" for number, name in enumerate(SECTIONS, 1))
         (self.workspace / "AGENTS.md").write_text(f"{rows}\n{stages}\n", encoding="utf-8")
         self.assertEqual([], check_project_map(self.workspace))
         impact = json.loads((self.workspace / "impact.json").read_text(encoding="utf-8"))

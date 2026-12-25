@@ -44,6 +44,11 @@ CARD_FIELDS = {
     "Исключения из договорённостей": "«нет» или что разрешено только в этой задаче, кто и когда разрешил",
 }
 EXCEPTIONS = "Исключения из договорённостей"
+# Единственный список разделов проекта. METHOD, шаблоны и итог подключения сверяются с ним тестом.
+SECTIONS = (
+    "Бизнес-анализ", "Продуктовая аналитика", "Дизайн-макеты", "Системная аналитика", "Архитектура", "Код и ревью",
+    "Сборка и тесты", "Стенд и приёмка", "Выкатка", "Наблюдение", "Сопровождение",
+)
 AGREEMENT_FIELDS = ("Делаю сам", "Сначала спрашиваю", "Готовлю, отправляет человек", "Никогда", "Кого спрашивать", "Правила компании", "Согласовано")
 QUESTION_IDS = [str(index) for index in range(1, 9)]
 STAGE_STEPS = {
@@ -677,14 +682,16 @@ def check_project_map(workspace):
                 errors.append(f"{document}: нужна карточка с именем документа в заголовке или тексте")
             elif not re.search(r"(?m)^Чем закрыть:\s*\S+", matching[0]):
                 errors.append(f"{document}: в карточке нет «Чем закрыть»")
-    for number in range(1, 12):
+    for number, name in enumerate(SECTIONS, 1):
         row = next((line for line in lines if re.match(rf"^\|\s*{number}\.\s", line)), None)
         if not row:
-            errors.append(f"В таблице процесса нет этапа {number}")
+            errors.append(f"В таблице процесса нет раздела {number}. {name}")
             continue
         columns = [column.strip() for column in row.strip().strip("|").split("|")]
+        if columns[0] != f"{number}. {name}":
+            errors.append(f"Раздел {number} называется «{name}», а не «{columns[0]}»: список один на всю методику")
         if len(columns) < 5 or not columns[-1] or any("<" in column and ">" in column for column in columns):
-            errors.append(f"Этап {number}: не заполнен статус процесса")
+            errors.append(f"Раздел {number}. {name}: не заполнен статус процесса")
     return errors
 
 

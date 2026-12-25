@@ -12,7 +12,7 @@ METHOD = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(METHOD / "checks"))
 sys.path.insert(0, str(METHOD / "scripts"))
 
-from checks_core import AGREEMENT_FIELDS, CARD_FIELDS, EXCEPTIONS, check_agreements, check_package_impact
+from checks_core import AGREEMENT_FIELDS, CARD_FIELDS, EXCEPTIONS, SECTIONS, check_agreements, check_package_impact, check_project_map
 
 REQUEST = "Кнопка «Сохранить» не работает, почини"
 FILLED = "\n".join(f"- {field}: {'нет' if field == EXCEPTIONS else 'заполнено'}" for field in CARD_FIELDS) + "\n"
@@ -229,6 +229,20 @@ class TaskLaunchTest(unittest.TestCase):
         self.assertIn("НЕ ЗАПИСАНО", self.checks("rules", self.project)[1])
         self.assertEqual(["AGENTS.md проекта, «Договорённости»: не заполнено «Готовлю, отправляет человек»"], check_agreements(self.project / "tasks" / "init"))
         self.assertEqual(2, self.checks("rules", self.project / "нет-такой")[0])
+
+    def test_section_list_is_the_same_everywhere(self):
+        numbered = [f"{number}. {name}" for number, name in enumerate(SECTIONS, 1)]
+        for path in ("METHOD.md", "templates/project-AGENTS.md", "skills/scale/assets/scale-record.md"):
+            text = (METHOD / path).read_text(encoding="utf-8")
+            self.assertEqual(numbered, [row for row in re.findall(r"(?m)^\| (\d+\. [^|]+?) \|", text)], path)
+        text = (METHOD / "skills" / "onboard-project" / "SKILL.md").read_text(encoding="utf-8")
+        shown = [number + name for number, name in re.findall(r"(?m)^> (\d+\. )\*\*([^*]+)\*\* — ", text)]
+        self.assertEqual(numbered, shown, "итог подключения")
+
+    def test_old_section_name_is_reported(self):
+        self.project.mkdir(parents=True)
+        (self.project / "AGENTS.md").write_text("| 5. План | есть | кто | как | есть |\n", encoding="utf-8")
+        self.assertTrue(any("называется «Архитектура»" in error for error in check_project_map(self.project / "tasks" / "init")))
 
     def test_project_template_has_agreements(self):
         template = (METHOD / "templates" / "project-AGENTS.md").read_text(encoding="utf-8")
