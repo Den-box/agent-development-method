@@ -1027,12 +1027,14 @@ def run_checks(workspace, stage="package", repo=None, base=None, history=False, 
         checks["package_impact"] = check_package_impact(workspace)
         checks["adr"] = check_adr(workspace)
     if stage == "init":
-        from onboarding import check_stages
+        from onboarding import check_stages, finished
+        from owners import check_reviewer
 
         checks["environment_init"] = check_environment_init(workspace, repo)
         checks["storage_init"] = check_storage_init(workspace, repo)
         checks["project_map"] = check_project_map(workspace)
         checks["agreements"] = check_agreements(workspace)
+        checks["reviewer"] = check_reviewer(workspace) if finished(workspace, "команда и процесс") else []
         checks["quality"] = check_quality(workspace)
         checks["stages"] = check_stages(workspace)
     allowed_skips = set(checks)

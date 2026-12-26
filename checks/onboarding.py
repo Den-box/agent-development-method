@@ -96,6 +96,11 @@ def route(workspace):
     return [*STAGES, *(DEEP if deep(workspace) else ())]
 
 
+def finished(workspace, name):
+    """Этап пройден, а не пропущен."""
+    return passed(workspace).get(name, {}).get("status") == "пройден"
+
+
 def current(workspace):
     found = passed(workspace)
     return next((name for name in route(workspace) if name not in found), None)

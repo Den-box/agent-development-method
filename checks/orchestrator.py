@@ -7,6 +7,7 @@ from pathlib import Path
 from checks_core import ABOUT, AGREEMENT_FIELDS, SECTIONS, agreements, conflict_cards, conflict_texts, load_json, missing_documents, project_root, project_sections, quality_run, run_checks, section_mark, task_exceptions
 from events import ask_to_record, show as show_events
 from onboarding import begin, not_done, show, skipped
+from owners import nobody_reviews
 from tracking import add_tables, epic_of, find_row, is_epic, layers_report, new_card, next_mark, on_stage, one_line, row_title, set_row, small
 
 STAGES = ("init", "after-a", "after-e", "package")
@@ -251,7 +252,8 @@ def next_action(workspace, done, repo=None, base=None):
         question = ask_to_record(workspace)
         return (f"Дальше обязательно: {question}\nПотом" if question else "Дальше обязательно:") + " оформи package.md и запусти:\n" + command("next", workspace, "package", repo, base)
     if done == "package":
-        return "Скажи человеку, что готово, что изменилось на карте проекта и что не проверено (текст — pipelines/change.md, шаг З).\nЗадачу можно отдавать разработчику. Перед слиянием или выкаткой обязательно:\n" + command("merge-gate", workspace, None, repo, base)
+        alone = "\nКод в проекте никто не смотрит, скажи и это: «Ваш код никто не смотрит, решение о слиянии только за вами»." if nobody_reviews(workspace) else ""
+        return f"Скажи человеку, что готово, что изменилось на карте проекта и что не проверено (текст — pipelines/change.md, шаг З).{alone}\nЗадачу можно отдавать разработчику. Перед слиянием или выкаткой обязательно:\n" + command("merge-gate", workspace, None, repo, base)
     return ""
 
 

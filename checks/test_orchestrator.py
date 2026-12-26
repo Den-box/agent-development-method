@@ -43,7 +43,7 @@ class OrchestratorTest(unittest.TestCase):
         )
         documents = ("business-analysis.md", "vision.md", "product.md", "design.md", "spec.md", "Контракт", "architecture.md")
         rows = "\n".join(f"| {name} | источник | создан | проверено | подтверждено |" for name in documents)
-        stages = "\n".join(f"| {number}. {name} | правило | роль | результат | есть |" for number, name in enumerate(SECTIONS, 1))
+        stages = "\n".join(f"| {number}. {name} | правило | {'пишет Саша, смотрит Павел' if number == 6 else 'роль'} | результат | есть |" for number, name in enumerate(SECTIONS, 1))
         (self.workspace / "AGENTS.md").write_text(f"## Договорённости\n\n- Делаю сам: коммиты\n- Сначала спрашиваю: прод\n- Готовлю, отправляет человек: push\n- Никогда: чужие пароли\n- Кого спрашивать: владельца\n- Правила компании: своих правил нет\n- Согласовано: владелец, 2026-12-25\n\n## Карта документов\n\n{rows}\n\n## Процесс компании\n\n{stages}\n", encoding="utf-8")
         (self.workspace / "tests" / "test_field.py").write_text("assert True\n", encoding="utf-8")
         write_snapshot(self.workspace / "tests", self.workspace / "test-manifest.json")
