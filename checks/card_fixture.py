@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 
 from checks_core import CARD_FIELDS, CHANGES, EXCEPTIONS, SECTIONS
+from security import CHECKLIST, HEADING
 from tracking import CODE, DIVE, DONE, EVENTS, FOUND, HEADERS, JUDGE, KIND, LEVELS, OPEN, RESEARCH, TASK_DIVE, TESTS, UNTOUCHED, table
 
 
@@ -22,3 +23,9 @@ def pass_ask(workspace):
     path = Path(workspace) / "runs" / "ask.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({"stage": "ask", "passed": True}), encoding="utf-8")
+
+
+def review_text(head, answer="пройдено", place="main.py:1"):
+    """Отчёт ревью на коммите head с заполненной таблицей безопасности."""
+    rows = [[str(number), name, answer, place] for number, name in enumerate(CHECKLIST, 1)]
+    return f"{head} — независимая проверка\n\n## {HEADING}\n\n{table(('№', 'Проверка', 'Ответ', 'Где видно или почему'), rows)}\n"

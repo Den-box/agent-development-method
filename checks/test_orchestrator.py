@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 from check_test_tree import write_snapshot
-from card_fixture import filled_card, pass_ask
+from card_fixture import filled_card, pass_ask, review_text
 from checks_core import SECTIONS
 from onboarding import STAGES
 from orchestrator import next_stage, record_holes, record_step, scaffold, summary
@@ -72,7 +72,7 @@ class OrchestratorTest(unittest.TestCase):
             self.assertTrue(result["passed"], result)
         review = self.workspace / "review.md"
         head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.repo, text=True).strip()
-        review.write_text(f"{head} — независимая проверка", encoding="utf-8")
+        review.write_text(review_text(head), encoding="utf-8")
         record_step(self.workspace, "J", review, self.repo, self.base)
         result = next_stage(self.workspace, "package", self.repo, self.base)
         steps = json.loads((self.workspace / "steps.json").read_text(encoding="utf-8"))
@@ -90,7 +90,7 @@ class OrchestratorTest(unittest.TestCase):
         subprocess.run(["git", "commit", "-qm", "Bypass"], cwd=repo, check=True)
         review = self.workspace / "review.md"
         head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip()
-        review.write_text(f"{head} — независимая проверка", encoding="utf-8")
+        review.write_text(review_text(head), encoding="utf-8")
         record_step(self.workspace, "J", review, repo, self.base)
         result = next_stage(self.workspace, "package", repo, self.base)
         self.assertFalse(result["passed"])
@@ -117,19 +117,36 @@ class OrchestratorTest(unittest.TestCase):
         self.assertTrue(next_stage(self.workspace, "after-e", self.repo, self.base)["passed"])
         head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.repo, text=True).strip()
         review = self.workspace / "review.md"
-        review.write_text(f"{head} — проверка", encoding="utf-8")
+        review.write_text(review_text(head), encoding="utf-8")
         record_step(self.workspace, "J", review, self.repo, self.base)
         self.assertTrue(next_stage(self.workspace, "package", self.repo, self.base)["passed"])
         steps = json.loads((self.workspace / "steps.json").read_text(encoding="utf-8"))
         self.assertEqual("review.md", next(step for step in steps if step["step"] == "J")["evidence"])
         self.assertEqual(2, len(json.loads((self.workspace / "orchestration.json").read_text(encoding="utf-8"))["commits"]))
 
+    def test_review_of_changed_code_needs_security_table(self):
+        for stage in ("init", "after-a"):
+            next_stage(self.workspace, stage, self.repo, self.base)
+        (self.repo / "main.py").write_text("print('code')\n", encoding="utf-8")
+        subprocess.run(["git", "commit", "-qam", "Code"], cwd=self.repo, check=True)
+        head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.repo, text=True).strip()
+        review = self.workspace / "review.md"
+        review.write_text(f"{head} — независимая проверка, замечаний нет", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "нет таблицы «Безопасность»"):
+            record_step(self.workspace, "J", review, self.repo, self.base)
+        result = next_stage(self.workspace, "package", self.repo, self.base)
+        self.assertFalse(next(check for check in result["checks"] if check["name"] == "security")["passed"])
+        review.write_text(review_text(head), encoding="utf-8")
+        record_step(self.workspace, "J", review, self.repo, self.base)
+        result = next_stage(self.workspace, "package", self.repo, self.base)
+        self.assertTrue(next(check for check in result["checks"] if check["name"] == "security")["passed"])
+
     def test_code_change_after_review_fails(self):
         for stage in ("init", "after-a", "after-e"):
             next_stage(self.workspace, stage, self.repo, self.base)
         head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.repo, text=True).strip()
         review = self.workspace / "review.md"
-        review.write_text(f"{head} — проверка", encoding="utf-8")
+        review.write_text(review_text(head), encoding="utf-8")
         record_step(self.workspace, "J", review, self.repo, self.base)
         (self.repo / "main.py").write_text("print('after review')\n", encoding="utf-8")
         subprocess.run(["git", "add", "main.py"], cwd=self.repo, check=True)

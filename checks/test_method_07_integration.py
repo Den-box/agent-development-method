@@ -8,7 +8,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
-from card_fixture import filled_card, pass_ask
+from card_fixture import filled_card, pass_ask, review_text
 
 
 class Method07IntegrationTest(unittest.TestCase):
@@ -89,7 +89,7 @@ class Method07IntegrationTest(unittest.TestCase):
 
     def review(self):
         review = self.workspace / "review.md"
-        review.write_text(f"{self.head()} — независимая проверка", encoding="utf-8")
+        review.write_text(review_text(self.head()), encoding="utf-8")
         self.run_checks("record-step", self.workspace, "J", review, "--repo", self.repo, "--base", self.base)
 
     def complete(self):

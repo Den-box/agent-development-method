@@ -27,7 +27,7 @@ SCALE_LAYERS = {
     "3": ("product.md, spec.md", "product-analysis, system-analysis"),
     "4": ("Контракт", "system-analysis"),
     "5": ("spec.md, architecture.md", "system-analysis, technical-design"),
-    "6": ("spec.md, environment.md", "system-analysis, technical-design"),
+    "6": ("spec.md, environment.md", "system-analysis, technical-design, security"),
     "7": ("spec.md", "system-analysis"),
     "8": ("environment.md, architecture.md, runbook.md", "technical-design, release-and-observe"),
 }
@@ -1013,6 +1013,7 @@ def run_checks(workspace, stage="package", repo=None, base=None, history=False, 
         raise ValueError("attempt должен быть 1, 2 или 3")
     from adr import check_adr
     from events import check_events
+    from security import check_security
     from tracking import check_dive, check_levels, unanswered
 
     workspace = Path(workspace)
@@ -1059,6 +1060,7 @@ def run_checks(workspace, stage="package", repo=None, base=None, history=False, 
         checks["review_head"] = check_review_current(workspace, repo)
         checks["package_impact"] = check_package_impact(workspace)
         checks["adr"] = check_adr(workspace)
+        checks["security"] = check_security(workspace, repo, base)
     if stage in {"init", "package"}:
         checks["runbook"] = check_runbook(workspace)
     if stage == "init":

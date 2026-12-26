@@ -8,6 +8,7 @@ from checks_core import ABOUT, AGREEMENT_FIELDS, SECTIONS, agreements, conflict_
 from events import ask_to_record, show as show_events
 from onboarding import begin, not_done, show, skipped
 from owners import nobody_reviews
+from security import check_security
 from tracking import add_tables, epic_of, find_row, is_epic, layers_report, new_card, next_mark, on_stage, one_line, row_title, set_row, small
 
 STAGES = ("init", "after-a", "after-e", "package")
@@ -248,7 +249,7 @@ def next_action(workspace, done, repo=None, base=None):
     if done == "after-a":
         return "Теперь можно писать тесты, потом код. После кода обязательно:\n" + command("next", workspace, "after-e", repo, base)
     if done == "after-e":
-        return "Дальше обязательно: ревью отдельной сессией по skills/review-and-accept/SKILL.md, отчёт в review.md, затем:\n" + command("record-step", workspace, None, repo, base)
+        return "Дальше обязательно: ревью отдельной сессией по skills/review-and-accept/SKILL.md, отчёт с таблицей безопасности в review.md, затем:\n" + command("record-step", workspace, None, repo, base)
     if done == "J":
         question = ask_to_record(workspace)
         return (f"Дальше обязательно: {question}\nПотом" if question else "Дальше обязательно:") + " оформи package.md и запусти:\n" + command("next", workspace, "package", repo, base)
@@ -325,6 +326,8 @@ def record_step(workspace, step_id, evidence, repo=None, base=None):
         match = re.search(r"\b[0-9a-f]{7,40}\b", first_line)
         if not match or not head.startswith(match.group(0)):
             raise ValueError("Первая строка ревью должна содержать коммит HEAD")
+        if errors := check_security(workspace, repo, base):
+            raise ValueError("отчёт ревью неполный.\n" + "\n".join(errors))
     steps_path = workspace / "steps.json"
     steps = json.loads(steps_path.read_text(encoding="utf-8"))
     for step in steps:
