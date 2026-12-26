@@ -971,6 +971,7 @@ def check_code_before_a(workspace, repo, base):
 def run_checks(workspace, stage="package", repo=None, base=None, history=False, skip=None, attempt=1, approved_by=None, approved_at=None, skip_reason=None):
     if attempt not in {1, 2, 3}:
         raise ValueError("attempt должен быть 1, 2 или 3")
+    from adr import check_adr
     from events import check_events
     from tracking import check_dive, check_levels, unanswered
 
@@ -1017,6 +1018,7 @@ def run_checks(workspace, stage="package", repo=None, base=None, history=False, 
         checks["worktree"] = check_worktree(workspace, repo, base)
         checks["review_head"] = check_review_current(workspace, repo)
         checks["package_impact"] = check_package_impact(workspace)
+        checks["adr"] = check_adr(workspace)
     if stage == "init":
         from onboarding import check_stages
 
