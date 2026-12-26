@@ -2,6 +2,7 @@
 import argparse
 import re
 import sys
+from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
@@ -10,6 +11,9 @@ from checks_core import UNREADABLE_SUFFIXES, check_sensitive, read_text, uncheck
 
 # Русские подписи встречаются в документах. В воротах задачи этот шаблон не используется: там он останавливал бы работу на обычном тексте.
 RUSSIAN_LABEL = re.compile(r"(?i)\b(?:пароль|токен|секрет|ключ доступа)\s*[:=—–-]\s*(?=\S*[A-Za-z0-9])\S{4,}")
+
+# Больше этого по именам не перечисляем: в репозитории могут быть сотни картинок.
+SHOWN = 20
 
 
 def russian_labels(root):
@@ -39,8 +43,11 @@ def main():
         return 2
     for finding in findings:
         print(finding)
-    for path in unchecked:
+    for path in unchecked[:SHOWN]:
         print(f"не проверено: {path}")
+    if len(unchecked) > SHOWN:
+        rest = Counter(Path(path).suffix.lower() or "без расширения" for path in unchecked[SHOWN:])
+        print(f"не проверено ещё {len(unchecked) - SHOWN}: " + ", ".join(f"{suffix} — {count}" for suffix, count in rest.most_common()))
     print("Есть находки: значения не открывай, спроси человека, как поступить" if findings else "По шаблонам не найдено; это не доказывает, что секретов нет")
     return 1 if findings else 0
 

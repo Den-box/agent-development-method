@@ -4,7 +4,7 @@ import shlex
 import subprocess
 from pathlib import Path
 
-from checks_core import AGREEMENT_FIELDS, SECTIONS, agreements, conflict_cards, conflict_texts, load_json, project_root, project_sections, run_checks, section_mark, task_exceptions
+from checks_core import AGREEMENT_FIELDS, SECTIONS, agreements, conflict_cards, conflict_texts, load_json, missing_documents, project_root, project_sections, run_checks, section_mark, task_exceptions
 from tracking import add_tables, epic_of, find_row, is_epic, new_card, next_mark, on_stage, one_line, row_title, set_row, small
 
 STAGES = ("init", "after-a", "after-e", "package")
@@ -15,6 +15,7 @@ FORBIDDEN_UNTIL = {
     "init": "проект не подключён, задачи не заводи",
     "after-a": "тесты и код не пиши",
     "after-e": "на ревью не отдавай",
+    "J": "итог не собирай, ревью не записано",
     "package": "не говори «готово» и «можно отдавать», назови, что осталось",
 }
 
@@ -105,7 +106,7 @@ def start_task(workspace, title=None, request=None, epic=None):
 
 
 def rules(workspace):
-    """Договорённости согласованы один раз, поэтому их печатает каждая команда: новая сессия их не помнит."""
+    """Договорённости согласованы один раз, поэтому их повторяют команды, после которых агент действует: новая сессия их не помнит."""
     found = agreements(workspace)
     path = project_root(workspace) / "AGENTS.md"
     if not found:
@@ -128,9 +129,10 @@ def project_map(workspace):
         return f"Карты проекта ещё нет: в {path} нет раздела «Карта проекта» с одиннадцатью разделами методики. Скажи об этом человеку и заполни карту по pipelines/init.md"
     lines = ["Карта проекта:"]
     waiting = []
+    missing = missing_documents(workspace)
     for number, name in enumerate(SECTIONS, 1):
         mark = section_mark(found[number])[0] if number in found else None
-        lines.append(f"{number}. {name} — {found[number][-1] if mark else 'НЕ ЗАПОЛНЕНО — проверь и поставь пометку'}")
+        lines.append(f"{number}. {name} — {found[number][-1] if mark else 'НЕ ЗАПОЛНЕНО — проверь и поставь пометку'}" + (f". Файла {missing[number]} в папке проекта нет — проверь источник" if number in missing else ""))
         if mark in {None, "открытый вопрос", "частично"}:
             waiting.append(name)
     lines.append(f"Чего не хватает: {', '.join(waiting)}" if waiting else "Открытых вопросов в разделах нет")
@@ -152,7 +154,7 @@ def command(name, workspace, stage=None, repo=None, base=None):
 
 
 def next_action(workspace, done, repo=None, base=None):
-    """Следующий обязательный шаг после выполненного: его печатает каждая команда, чтобы порядок не держался на памяти."""
+    """Следующий обязательный шаг после выполненного: его печатают команды, чтобы порядок не держался на памяти."""
     if is_init(workspace):
         if done == "init":
             task = Path(workspace).parent / "<задача>"
@@ -192,7 +194,8 @@ def step_done(workspace, step_id):
 
 
 def stop_action(workspace, stage, repo=None, base=None):
-    return f"Стоп: {FORBIDDEN_UNTIL[stage]}. Исправь названное выше и повтори:\n" + command("next", workspace, stage, repo, base)
+    again = command("record-step", workspace, None, repo, base) if stage == "J" else command("next", workspace, stage, repo, base)
+    return f"Стоп: {FORBIDDEN_UNTIL[stage]}. Исправь названное выше и повтори:\n" + again
 
 
 def next_stage(workspace, stage, repo=None, base=None, skip=None, attempt=1, approved_by=None, approved_at=None, skip_reason=None, history=False, who="человек"):

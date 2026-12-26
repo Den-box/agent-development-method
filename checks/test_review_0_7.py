@@ -10,7 +10,7 @@ METHOD = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(METHOD / "checks"))
 sys.path.insert(0, str(METHOD / "scripts"))
 
-from card_fixture import filled_card
+from card_fixture import filled_card, pass_ask
 from checks_core import SECTIONS
 
 SECRET = "fakevalue123"
@@ -37,6 +37,7 @@ class ReviewTest(unittest.TestCase):
         self.checks("start", self.task, "--title", "Икс", "--request", "Сделай икс равным двум.")
         (self.project / "conflicts.md").write_text("# Дыры\n", encoding="utf-8")
         (self.task / "task.md").write_text(filled_card(**{"Готово, когда": "x равен 2"}), encoding="utf-8")
+        pass_ask(self.task)
         self.write("requirements.json", [{"id": "T-1", "source": "Сделай икс равным двум", "criterion": "x равен 2", "result": "сделано"}])
         self.write("mode.json", {"mode": "closed", "work_mode": "пачкой", "agent_terms": ["агент"]})
         self.impact()

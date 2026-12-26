@@ -4,7 +4,7 @@ import shlex
 from datetime import date
 from pathlib import Path
 
-from checks_core import CARD_FIELDS, DOCUMENT_SECTIONS, QUESTION_IDS, SCALE_LAYERS, SECTIONS, card_value, impact_answers, project_root, project_sections, section_mark
+from checks_core import CARD_FIELDS, DOCUMENT_SECTIONS, QUESTION_IDS, SCALE_LAYERS, SECTIONS, SKILL_SECTIONS, card_value, impact_answers, load_json, project_root, project_sections, section_mark
 
 DIVE, FOUND, LEVELS, PARTS = "Погружение", "Найденные решения", "Уровни", "Части"
 LOOK, KIND, RUN, JUDGE, RESEARCH, TOGETHER = "Посмотрел проект", "Таск или эпик", "Проверил запуском", "Оценил решения", "Ресерч", "Все части вместе"
@@ -16,7 +16,7 @@ HEADERS = {
     DIVE: ("Шаг", "Состояние", "Что узнал", "Где видно"),
     FOUND: ("Решение", "Где", *FACTS, "Вывод"),
     LEVELS: ("Уровень", "Состояние", "Что нужно или сделано", "Где видно"),
-    PARTS: ("№", "Часть", "После"),
+    PARTS: ("№", "Часть", "После", "Согласие"),
 }
 TODO, DONE, NOT_NEEDED = "не начато", "готово", "не нужен"
 DECIDE, OPEN, CLOSED, UNTOUCHED = "решить", "открыт", "закрыт", "не задевает"
@@ -29,6 +29,7 @@ STATUSES = (
 )
 WAITING = ("ждёт ответа", "ждёт «да»")
 READY = STATUSES[STATUSES.index("у разработчика"):]
+DATED = re.compile(r"\d{4}-\d{2}-\d{2}")
 INDEX_COLUMNS = ("Задача", "Статус", "Кого ждём", "Следующее действие", "Дата", "Эпик")
 
 
@@ -181,6 +182,20 @@ def set_status(workspace, status, who="—", action="—"):
     set_row(project_root(workspace), workspace.name, status=status, who=who, action=action)
 
 
+def change_status(workspace, status, who="—", action="—"):
+    """Статус вручную. То, что доказывают команды, словом не заменить."""
+    workspace = Path(workspace)
+    if status == "отложено" and not DATED.search(action):
+        raise ValueError("у «отложено» нужно --next: кто и когда это решил, с датой ГГГГ-ММ-ДД")
+    if status in READY:
+        if is_epic(workspace):
+            raise ValueError(f"эпик закрывает отметка «{TOGETHER}», а не статус")
+        steps = load_json(workspace / "steps.json", []) or []
+        if not any(step.get("step") == "Z" and step.get("status") == "done" for step in steps):
+            raise ValueError(f"«{status}» бывает только после итога: сначала next --stage package")
+    set_status(workspace, status, who, action)
+
+
 # --- отметки
 
 
@@ -240,6 +255,8 @@ def mark_dive(workspace, row, result, where, skip, need):
         rest = [row_title(part) for part in parts(workspace) if part["Статус"] not in READY and part["Статус"] != "отложено"]
         if rest:
             raise ValueError(f"части ещё не готовы: {', '.join(rest)}")
+        if not any(part["Статус"] in READY for part in parts(workspace)):
+            raise ValueError("ни одна часть не готова: проверять вместе нечего. Эпик целиком отложен — так и скажи человеку")
     row[1:] = [DONE, result, where or "—"]
 
 
@@ -287,10 +304,9 @@ def judge(workspace, solution=None, where=None, facts=None, proof=None, none=Non
 
 
 def sections_for(question):
-    """Уровни берутся из таблицы масштаба; вопрос 8 прямо спрашивает о выкатке."""
-    documents = [part.strip() for part in SCALE_LAYERS[question][0].split(",")]
-    found = {DOCUMENT_SECTIONS[document] for document in documents if document in DOCUMENT_SECTIONS}
-    return sorted(found | ({9} if question == "8" else set()))
+    """Уровни берутся из таблицы масштаба: и по документам, и по скиллам, которыми закрывают вопрос."""
+    documents, skills = ([part.strip() for part in column.split(",")] for column in SCALE_LAYERS[question])
+    return sorted({DOCUMENT_SECTIONS[name] for name in documents if name in DOCUMENT_SECTIONS} | {SKILL_SECTIONS[name] for name in skills if name in SKILL_SECTIONS})
 
 
 def touched_levels(answers):
@@ -419,6 +435,27 @@ def parse_part(value):
     return match.group(1), match.group(2), match.group(3) or "—"
 
 
+def agree(workspace, decision):
+    """Согласие записывается на показанные части. Добавленные позже ждут своего."""
+    path = card(workspace)
+    rows = read_table(path, PARTS)
+    if not rows:
+        raise ValueError("это не эпик: частей нет")
+    if empty(decision) or not DATED.search(decision):
+        raise ValueError("--agreed: кто и когда согласился, с датой ГГГГ-ММ-ДД")
+    waiting = [row for row in rows if not DATED.search(row[3])]
+    if not waiting:
+        raise ValueError("на все части согласие уже есть")
+    for row in waiting:
+        row[3] = one_line(decision)
+    write_table(path, PARTS, rows)
+    before = card_value(workspace, "Решения человека")
+    names = ", ".join(row[1].split(":", 1)[-1].strip() for row in waiting)
+    set_field(path, "Решения человека", ("" if empty(before) else f"{before}; ") + f"{one_line(decision)} — {names}")
+    set_row(project_root(workspace), Path(workspace).name, status="разработка", who="агент", action="взять часть")
+    return f"Согласие записано: {names}"
+
+
 def epic(workspace, done=None, together=None, new_parts=()):
     """Карточка из start сама становится эпиком: слова человека и погружение уже в ней."""
     workspace = Path(workspace)
@@ -453,7 +490,7 @@ def epic(workspace, done=None, together=None, new_parts=()):
         rows = {LOOK: dive[LOOK], KIND: [KIND, DONE, f"эпик, частей: {len(added)}", "раздел «Части»"], RESEARCH: dive[RESEARCH], TOGETHER: [TOGETHER, TODO, "—", "—"]}
         write_table(path, DIVE, [rows[name] for name in EPIC_DIVE])
     existing = read_table(path, PARTS) or []
-    write_table(path, PARTS, existing + [[str(number), f"{name}: {title}", after] for number, (name, title, after) in enumerate(added, len(existing) + 1)])
+    write_table(path, PARTS, existing + [[str(number), f"{name}: {title}", after, "ждёт"] for number, (name, title, after) in enumerate(added, len(existing) + 1)])
     for name, title, after in added:
         set_row(project, name, title=title, status="в очереди", action=f"после {after}" if after != "—" else "—", epic=workspace.name)
     set_row(project, workspace.name, status="ждёт ответа", who="человек", action="согласиться с частями и порядком")
@@ -474,8 +511,11 @@ def epic_of(workspace, given=None):
     name = row["Эпик"] if row and row["Эпик"] != "—" else None
     if given and given != name:
         raise ValueError(f"в эпике «{given}» нет части «{workspace.name}». Части — в tasks/index.md; новую добавь командой epic --part")
-    if name and not re.search(r"\d{4}-\d{2}-\d{2}", card_value(project / "tasks" / name, "Решения человека")):
-        raise ValueError(f"человек ещё не согласился с частями: покажи их и запиши ответ с датой в tasks/{name}/task.md, «Решения человека»")
+    if name:
+        epic_workspace = project / "tasks" / name
+        part = next((row for row in read_table(epic_workspace / "task.md", PARTS) or [] if row[1].split(":")[0] == workspace.name), None)
+        if not part or not DATED.search(part[3]):
+            raise ValueError("человек ещё не согласился с этой частью. Покажи части, дождись ответа и запиши его:\n" + call("epic", epic_workspace, "--agreed '<кто согласился, ГГГГ-ММ-ДД>'"))
     return name
 
 
@@ -486,7 +526,7 @@ def early_part(workspace):
     row = find_row(project, workspace.name)
     if not row or row["Эпик"] == "—":
         return ""
-    for _, part, after in read_table(project / "tasks" / row["Эпик"] / "task.md", PARTS) or []:
+    for _, part, after, _ in read_table(project / "tasks" / row["Эпик"] / "task.md", PARTS) or []:
         if part.split(":")[0] == workspace.name and after != "—" and find_row(project, after)["Статус"] not in READY:
             return f"Внимание: эта часть идёт после «{row_title(find_row(project, after))}», а та ещё не готова. Скажи об этом человеку"
     return ""
@@ -659,13 +699,16 @@ def next_mark(workspace):
     if is_epic(workspace):
         if (find_row(project_root(workspace), Path(workspace).name) or {}).get("Статус") == "закрыта":
             return "Эпик закрыт. Скажи об этом человеку"
-        if empty(card_value(workspace, "Решения человека")):
-            first = next(iter(parts(workspace)), None)
+        waiting = [row[1].split(":", 1)[-1].strip() for row in read_table(path, PARTS) or [] if not DATED.search(row[3])]
+        if waiting:
             return (
-                "Дальше обязательно: покажи человеку части и порядок (текст — pipelines/change.md, А3) и дождись согласия. Ответ с датой запиши в карточку эпика, «Решения человека», и возьми первую часть:\n"
-                + call("start", Path(workspace).parent / (row_name(first) if first else "<часть>"), f"--epic {Path(workspace).name}")
+                f"Дальше обязательно: покажи человеку части и порядок (текст — pipelines/change.md, А3) и дождись согласия. Ждут согласия: {', '.join(waiting)}. Согласился — запиши:\n"
+                + call("epic", workspace, "--agreed '<кто согласился, ГГГГ-ММ-ДД>'")
             )
-        return "Дальше: возьми следующую часть командой start <часть> --epic или покажи список командой tasks"
+        queued = next((row for row in parts(workspace) if row["Статус"] == "в очереди"), None)
+        if queued:
+            return "Дальше: возьми часть:\n" + call("start", Path(workspace).parent / row_name(queued), f"--epic {Path(workspace).name}")
+        return "Дальше: покажи список командой tasks"
     for row in read_table(path, DIVE) or []:
         if row[1] == TODO:
             return f"Дальше обязательно: «{row[0]}». Как — pipelines/change.md, раздел А. Отметь:\n{hint(workspace, row[0])}"

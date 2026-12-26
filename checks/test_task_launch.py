@@ -12,7 +12,7 @@ METHOD = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(METHOD / "checks"))
 sys.path.insert(0, str(METHOD / "scripts"))
 
-from card_fixture import filled_card
+from card_fixture import filled_card, pass_ask
 from checks_core import AGREEMENT_FIELDS, CARD_FIELDS, EXCEPTIONS, SECTIONS, check_agreements, check_package_impact, check_project_map
 
 REQUEST = "Кнопка «Сохранить» не работает, почини"
@@ -57,6 +57,7 @@ class TaskLaunchTest(unittest.TestCase):
 
     def fill(self, card=FILLED):
         (self.task / "task.md").write_text(card, encoding="utf-8")
+        pass_ask(self.task)
         (self.task / "requirements.json").write_text(json.dumps([{"id": "T-1", "source": REQUEST, "criterion": "Сохраняет", "result": "готово"}], ensure_ascii=False), encoding="utf-8")
         (self.task / "mode.json").write_text(json.dumps({"mode": "closed", "work_mode": "пачкой"}, ensure_ascii=False), encoding="utf-8")
         (self.task / "impact.json").write_text(json.dumps({"answers": [{"question": str(n), "answer": "no", "evidence": "проверено"} for n in range(1, 9)], "files": ["main.py"]}, ensure_ascii=False), encoding="utf-8")
@@ -264,6 +265,20 @@ class TaskLaunchTest(unittest.TestCase):
         self.assertIn("1. Бизнес-анализ — открытый вопрос\n2. Продуктовая аналитика — частично, нет сценариев\n3. Дизайн-макеты — не нужно, интерфейса нет\n4. Системная аналитика — есть", output)
         self.assertIn("11. Сопровождение — НЕ ЗАПОЛНЕНО", output)
         self.assertIn("Чего не хватает: Бизнес-анализ, Продуктовая аналитика, Сопровождение\n", output)
+
+    def test_missing_local_document_is_reported(self):
+        self.write_map()
+        agents = self.project / "AGENTS.md"
+        text = agents.read_text(encoding="utf-8")
+        for place, missing in (("business-analysis.md", True), ("—", True), ("https://wiki.example.test/business-analysis.md", False), ("docs/business-analysis.md в репозитории", False), ("Confluence, v3", False)):
+            with self.subTest(place=place):
+                agents.write_text(text.replace("| business-analysis.md | источник |", f"| business-analysis.md | {place} |"), encoding="utf-8")
+                errors = [error for error in check_project_map(self.project / "tasks" / "init") if "записан созданным" in error]
+                self.assertEqual(missing, bool(errors), errors)
+                self.assertEqual(missing, "1. Бизнес-анализ — есть. Файла business-analysis.md в папке проекта нет" in self.checks("map", self.project)[1])
+        agents.write_text(text.replace("| business-analysis.md | источник |", "| business-analysis.md | business-analysis.md |"), encoding="utf-8")
+        (self.project / "business-analysis.md").write_text("Цели.", encoding="utf-8")
+        self.assertNotIn("Файла", self.checks("map", self.project)[1])
 
     def test_map_without_project_records(self):
         self.project.mkdir(parents=True)

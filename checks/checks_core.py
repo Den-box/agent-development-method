@@ -54,6 +54,10 @@ MARKS = ("есть", "частично", "открытый вопрос", "не 
 DOCUMENT_SECTIONS = {
     "business-analysis.md": 1, "vision.md": 1, "product.md": 2, "design.md": 3, "spec.md": 4, "Контракт": 4, "architecture.md": 5,
 }
+# Тот же раздел, если таблица масштаба называет скилл, а не документ.
+SKILL_SECTIONS = {
+    "business-analysis": 1, "product-analysis": 2, "interface-design": 3, "system-analysis": 4, "technical-design": 5, "release-and-observe": 9,
+}
 AGREEMENT_FIELDS = ("Делаю сам", "Сначала спрашиваю", "Готовлю, отправляет человек", "Никогда", "Кого спрашивать", "Правила компании", "Согласовано")
 QUESTION_IDS = [str(index) for index in range(1, 9)]
 STAGE_STEPS = {
@@ -373,11 +377,10 @@ def read_text(path):
 
 
 def unchecked_documents(workspace):
-    """Документы, текст которых шаблоны не увидели: молчать о них нельзя, иначе «не найдено» читается как «чисто»."""
+    """Файлы, текст которых шаблоны не увидели, картинки тоже: молчать о них нельзя, иначе «не найдено» читается как «чисто»."""
     result = []
     for path in workspace_files(workspace):
-        suffix = path.suffix.lower()
-        if suffix in UNREADABLE_SUFFIXES or (suffix in OFFICE_SUFFIXES and office_text(path) is None):
+        if path.suffix.lower() in UNREADABLE_SUFFIXES or read_text(path) is None:
             result.append(path.name if path == Path(workspace) else str(path.relative_to(workspace)))
     return result
 
@@ -708,6 +711,23 @@ def section_mark(columns):
     return match.group(1).lower(), (match.group(2) or "").strip()
 
 
+def missing_documents(workspace):
+    """Документы, записанные созданными в папке проекта, которых там нет: раздел → имя файла."""
+    project = project_root(workspace)
+    path = project / "AGENTS.md"
+    missing = {}
+    for line in path.read_text(encoding="utf-8").splitlines() if path.is_file() else []:
+        columns = [column.strip() for column in line.strip().strip("|").split("|")] if line.startswith("|") else []
+        if len(columns) < 3 or columns[0] not in DOCUMENT_SECTIONS or columns[2] != "создан":
+            continue
+        name = "contract.md" if columns[0] == "Контракт" else columns[0]
+        # Ссылку и путь в другой репозиторий отсюда не проверить; здесь — только то, что должно лежать рядом.
+        local = columns[1].lower() in {"", "—", "-", "нет"} or re.search(rf"(?<![\w/.-]){re.escape(name)}(?![\w/])", columns[1])
+        if local and not (project / name).is_file():
+            missing[DOCUMENT_SECTIONS[columns[0]]] = name
+    return missing
+
+
 def check_project_map(workspace):
     agents = project_root(workspace) / "AGENTS.md"
     if not agents.is_file():
@@ -732,6 +752,7 @@ def check_project_map(workspace):
                 errors.append(f"{document}: нужна карточка с именем документа в заголовке или тексте")
             elif not re.search(r"(?m)^Чем закрыть:\s*\S+", matching[0]):
                 errors.append(f"{document}: в карточке нет «Чем закрыть»")
+    errors += [f"{name}: записан созданным, а файла в папке проекта нет; укажи, где он лежит, или поставь «дыра»" for name in missing_documents(workspace).values()]
     sections = project_sections(workspace)
     for number, name in enumerate(SECTIONS, 1):
         columns = sections.get(number)
@@ -868,6 +889,8 @@ def run_checks(workspace, stage="package", repo=None, base=None, history=False, 
     if stage in {"ask", "after-a"}:
         checks["answers"] = [f"Вопрос {question}: нет ответа да/нет с доказательством в impact.json" for question in unanswered(impact_answers(workspace))]
         checks["dive"] = check_dive(workspace)
+    if stage == "after-a" and not (load_json(workspace / "runs" / "ask.json", {}) or {}).get("passed"):
+        checks["ask"] = ["Разбор не проверен: сначала next --stage ask, потом разговор с человеком и только затем after-a"]
     if stage in {"ask", "after-a", "package"}:
         checks["levels"] = check_levels(workspace, stage)
     if stage in {"after-a", "package"}:

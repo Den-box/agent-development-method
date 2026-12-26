@@ -9,9 +9,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from checks_core import run_checks
 from orchestrator import is_init, next_action, next_stage, project_map, record_holes, record_step, rules, start_task, stop_action
-from tracking import early_part, epic, in_work, judge, levels, mark, set_status, task_list
+from tracking import agree, change_status, early_part, epic, in_work, judge, levels, mark, task_list
 
-CHECK_NAMES = ("request", "tests", "steps", "sensitive", "invisible", "agents", "conflicts", "impact", "worktree", "environment_init", "storage_init", "work_mode", "code_before_a", "review_head", "package_impact", "project_map", "card", "agreements", "answers", "dive", "levels")
+CHECK_NAMES = ("request", "tests", "steps", "sensitive", "invisible", "agents", "conflicts", "impact", "worktree", "environment_init", "storage_init", "work_mode", "code_before_a", "review_head", "package_impact", "project_map", "card", "agreements", "answers", "dive", "levels", "ask")
 
 # Флаги команды judge по порядку вопросов FACTS.
 JUDGE_FACTS = ("--elsewhere", "--access", "--refusal", "--tests", "--why")
@@ -52,6 +52,7 @@ def main():
     epic_parser.add_argument("--done")
     epic_parser.add_argument("--together")
     epic_parser.add_argument("--part", action="append", default=[])
+    epic_parser.add_argument("--agreed", help="кто и когда согласился с показанными частями")
     status_parser = sub.add_parser("status", help="статус, которого команды не видят")
     status_parser.add_argument("workspace", type=Path)
     status_parser.add_argument("status")
@@ -109,6 +110,10 @@ def main():
                 print(judge(args.workspace, args.solution, args.where, facts, args.proof, args.none))
             elif args.command == "levels":
                 print(levels(args.workspace))
+            elif args.agreed is not None:
+                if args.part or args.done or args.together:
+                    raise ValueError("--agreed запускается отдельно: сначала покажи части человеку")
+                print(agree(args.workspace, args.agreed))
             else:
                 print(epic(args.workspace, args.done, args.together, args.part))
             action = next_action(args.workspace, "mark")
@@ -116,7 +121,7 @@ def main():
                 print(action)
             return 0
         if args.command == "status":
-            set_status(args.workspace, args.status, args.who, args.next)
+            change_status(args.workspace, args.status, args.who, args.next)
             print(f"Статус: {args.status}")
             return 0
         if args.command == "next":
@@ -142,6 +147,8 @@ def main():
         return 2
     except (OSError, ValueError) as error:
         print(f"Ошибка проверки: {error}")
+        if args.command == "record-step":
+            print(stop_action(args.workspace, "J", args.repo, args.base))
         return 2
     for check_result in result["checks"]:
         for error in check_result["errors"]:

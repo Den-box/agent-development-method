@@ -8,7 +8,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
-from card_fixture import filled_card
+from card_fixture import filled_card, pass_ask
 
 
 class Method07IntegrationTest(unittest.TestCase):
@@ -47,6 +47,7 @@ class Method07IntegrationTest(unittest.TestCase):
         connected.write_text(json.dumps({"passed": True}), encoding="utf-8")
         self.run_checks("start", self.workspace, "--title", "Поле", "--request", "Добавь поле. Напиши тесты.")
         (self.workspace / "task.md").write_text(filled_card(**{"Готово, когда": "поле сохраняется"}), encoding="utf-8")
+        pass_ask(self.workspace)
         (self.workspace / "requirements.json").write_text(json.dumps([
             {"id": "T-1", "source": "Добавь поле", "criterion": "Поле сохраняется", "result": "Поле добавлено"},
             {"id": "T-2", "source": "Напиши тесты", "criterion": "Тесты покрывают поле", "result": "Тесты добавлены"},

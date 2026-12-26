@@ -74,8 +74,18 @@ class TrackingTest(unittest.TestCase):
                        "--part", "check: Отмена с проверкой", "--part", "page: Страница; после check", "--part", "refund: Возврат денег")
 
     def agree(self):
-        card = self.task / "task.md"
-        card.write_text(re.sub(r"(?m)^- Решения человека:.*$", "- Решения человека: Саша согласился, 2026-12-25", card.read_text(encoding="utf-8")), encoding="utf-8")
+        return self.ok("epic", self.task, "--agreed", "Саша, 2026-12-25")
+
+    def finish(self, *names):
+        """Часть прошла package: ручной статус после итога разрешён."""
+        for name in names:
+            path = self.tasks / name / "steps.json"
+            steps = json.loads(path.read_text(encoding="utf-8"))
+            for step in steps:
+                if step["step"] == "Z":
+                    step["status"] = "done"
+            path.write_text(json.dumps(steps), encoding="utf-8")
+            self.ok("status", self.tasks / name, "слита")
 
     # погружение
 
@@ -135,6 +145,7 @@ class TrackingTest(unittest.TestCase):
             self.assertTrue(sections_for(question))
         self.assertEqual([1, 2], sections_for("1"))
         self.assertEqual([5, 9], sections_for("8"))
+        self.assertIn(5, sections_for("6"), "риск требует technical-design")
         self.dive()
         self.answer(yes=(1, 3))
         self.ok("levels", self.task)
@@ -189,13 +200,21 @@ class TrackingTest(unittest.TestCase):
         self.assertIn("«Системная аналитика» открыт: контракт ручки", output)
         self.assertIn("у «Решения человека» нет даты", output)
 
+    def test_code_is_not_allowed_without_checked_dive(self):
+        self.assertIn("ask: Разбор не проверен: сначала next --stage ask", self.run_command("next", self.task, "--stage", "after-a")[1])
+
+    def test_failed_review_record_names_next_command(self):
+        output = self.refuse("Файл доказательства не найден", "record-step", self.task, "J", self.task / "review.md")
+        self.assertIn("Стоп: итог не собирай", output)
+        self.assertIn("checks/run.py record-step", output)
+
     # эпик
 
     def test_epic_keeps_every_part_and_waits_for_consent(self):
         output = self.split()
         self.assertIn("Эпик создан: Отмена заказа\n1. Отмена с проверкой — в очереди\n2. Страница — в очереди\n3. Возврат денег — в очереди", output)
         self.assertIn("дождись согласия", output)
-        self.refuse("человек ещё не согласился с частями", "start", self.tasks / "check", "--epic", "cancel")
+        self.refuse("человек ещё не согласился с этой частью", "start", self.tasks / "check", "--epic", "cancel")
         self.assertFalse((self.tasks / "check").exists())
         self.agree()
         self.refuse("нет части", "start", self.tasks / "other", "--epic", "cancel")
@@ -206,10 +225,35 @@ class TrackingTest(unittest.TestCase):
         self.assertIn("3. Возврат денег — отложено, решил Саша, 2026-12-25", self.ok("tasks", self.project))
         self.refuse("Это эпик", "next", self.task, "--stage", "ask")
         self.refuse("части ещё не готовы: Отмена с проверкой, Страница", "mark", self.task, "Все части вместе", "--result", "прошёл", "--where", "протокол")
-        for part in ("check", "page"):
-            self.ok("status", self.tasks / part, "слита")
+        self.refuse("только после итога", "status", self.tasks / "check", "слита")
+        self.refuse("эпик закрывает отметка", "status", self.task, "закрыта")
+        self.finish("check", "page")
         self.assertIn("Эпик закрыт", self.ok("mark", self.task, "Все части вместе", "--result", "прошёл путь", "--where", "протокол"))
         self.assertIn("Эпик: Отмена заказа — закрыт", self.ok("tasks", self.project))
+
+    def test_part_added_later_needs_its_own_consent(self):
+        self.split()
+        self.assertIn("Согласие записано: Отмена с проверкой, Страница, Возврат денег", self.agree())
+        output = self.ok("epic", self.task, "--part", "extra: Новая часть")
+        self.assertIn("Ждут согласия: Новая часть", output)
+        self.refuse("не согласился с этой частью", "start", self.tasks / "extra", "--epic", "cancel")
+        self.ok("start", self.tasks / "check", "--epic", "cancel")
+        self.refuse("с датой", "epic", self.task, "--agreed", "Саша не против")
+        self.refuse("отдельно", "epic", self.task, "--part", "more: Ещё", "--agreed", "Саша, 2026-12-26")
+        self.ok("epic", self.task, "--agreed", "Саша, 2026-12-26")
+        self.ok("start", self.tasks / "extra", "--epic", "cancel")
+        decision = next(line for line in (self.task / "task.md").read_text(encoding="utf-8").splitlines() if line.startswith("- Решения человека:"))
+        self.assertIn("Саша, 2026-12-25 — Отмена с проверкой, Страница, Возврат денег; Саша, 2026-12-26 — Новая часть", decision)
+
+    def test_epic_is_not_closed_without_ready_parts(self):
+        self.split()
+        self.agree()
+        parts = ("check", "page", "refund")
+        self.refuse("кто и когда это решил", "status", self.tasks / "check", "отложено")
+        self.refuse("кто и когда это решил", "status", self.tasks / "check", "отложено", "--next", "потом")
+        for part in parts:
+            self.ok("status", self.tasks / part, "отложено", "--next", "решил Саша, 2026-12-26")
+        self.refuse("ни одна часть не готова", "mark", self.task, "Все части вместе", "--result", "прошёл", "--where", "протокол")
 
     def test_epic_needs_look_and_at_least_two_parts(self):
         arguments = ("--done", "готово", "--together", "путь")
@@ -269,9 +313,9 @@ class TrackingTest(unittest.TestCase):
         self.ok("start", old, "--request", "Старая задача.")
         self.assertEqual("не начато", self.state("Посмотрел проект", old)[1])
         self.assertIn("- Маршрут: мелочь", (old / "task.md").read_text(encoding="utf-8"))
-        self.ok("status", old, "MR открыт")
+        self.ok("status", old, "разработка")
         row = read_index(self.project)[1][0]
-        self.assertEqual(("MR открыт", "—"), (row["Статус"], row["Эпик"]))
+        self.assertEqual(("разработка", "—"), (row["Статус"], row["Эпик"]))
         self.assertIn("Пояснение.", index.read_text(encoding="utf-8"))
         self.refuse("нет статуса", "status", old, "почти готово")
 

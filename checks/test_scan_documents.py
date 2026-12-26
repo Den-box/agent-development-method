@@ -68,6 +68,16 @@ class ScanDocumentsTest(unittest.TestCase):
         self.assertIn("не проверено: сломан.docx", output)
         self.assertIn("не доказывает", output)
 
+    def test_picture_is_named_unchecked(self):
+        (self.root / "схема.png").write_bytes(b"\x89PNG\r\n\x1a\n\0\0")
+        self.assertIn("не проверено: схема.png", self.scan(self.root)[1])
+        self.assertIn("не проверено: схема.png", self.scan(self.root / "схема.png")[1])
+        for number in range(30):
+            (self.root / f"{number}.jpg").write_bytes(b"\xff\xd8\0")
+        output = self.scan(self.root)[1]
+        self.assertEqual(20, output.count("не проверено: "))
+        self.assertIn("не проверено ещё 11: ", output)
+
     def test_clean_document_and_missing_path(self):
         path = self.office("цели.docx", "word/document.xml", "<w:p><w:t>Цель: больше заказов</w:t></w:p>")
         code, output = self.scan(path)
