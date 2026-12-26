@@ -421,9 +421,9 @@ class TrackingTest(unittest.TestCase):
         self.assertIn("Требования: был «открытый вопрос», стало «частично, правила отмены записаны»", notes)
         self.assertNotIn("Продукт", notes)
         output = self.ok("map", self.project)
-        self.assertIn(f"4. Требования — {ABOUT[3]}: частично, правила отмены записаны", output)
-        self.assertIn(f"5. Архитектура — {ABOUT[4]}: есть", output)
-        self.assertIn(f"2. Продукт — {ABOUT[1]}: открытый вопрос", output)
+        self.assertRegex(output, rf"\[~\]  ТРЕБОВАНИЯ +{ABOUT[3]} +правила отмены записаны\n")
+        self.assertRegex(output, rf"\[x\]  АРХИТЕКТУРА +{ABOUT[4]} +есть\n")
+        self.assertRegex(output, rf"\[ \]  ПРОДУКТ +{ABOUT[1]} +не описано\n")
         self.assertIn("## Дальше", agents.read_text(encoding="utf-8"))
 
     def test_old_index_and_old_card_are_upgraded(self):

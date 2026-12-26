@@ -19,8 +19,9 @@ REQUEST = "Кнопка «Сохранить» не работает, почин
 FILLED = filled_card()
 
 
-def shown(number, mark):
-    return f"{number}. {SECTIONS[number - 1]} — {ABOUT[number - 1]}: {mark}"
+def shown(number, icon, now):
+    """Первая строка раздела на карте: значок, название, о чём он и что сейчас."""
+    return f"  {icon}  {SECTIONS[number - 1].upper():<15}  {ABOUT[number - 1]:<27}  {now}\n"
 
 
 class TaskLaunchTest(unittest.TestCase):
@@ -259,7 +260,7 @@ class TaskLaunchTest(unittest.TestCase):
             text = text.replace(f". {new} |", f". {old} |")
         agents.write_text(text, encoding="utf-8")
         self.assertEqual([], check_project_map(self.project / "tasks" / "init"))
-        self.assertIn(shown(4, "частично, нет сроков"), self.checks("map", self.project)[1])
+        self.assertIn(shown(4, "[~]", "нет сроков"), self.checks("map", self.project)[1])
 
     def write_map(self, documents="создан", **marks):
         self.project.mkdir(parents=True, exist_ok=True)
@@ -273,10 +274,10 @@ class TaskLaunchTest(unittest.TestCase):
         self.write_map(s1="открытый вопрос", s2="частично, нет сценариев", s3="не нужно, интерфейса нет", s11="<пометка>")
         code, output = self.checks("map", self.project)
         self.assertEqual(0, code)
-        self.assertEqual([str(number) for number in range(1, 12)], re.findall(r"(?m)^(\d+)\. ", output))
-        self.assertIn("\n".join((shown(1, "открытый вопрос"), shown(2, "частично, нет сценариев"), shown(3, "не нужно, интерфейса нет"), shown(4, "есть"))), output)
-        self.assertIn(shown(11, "НЕ ЗАПОЛНЕНО"), output)
-        self.assertIn("Чего не хватает: Бизнес, Продукт, Сопровождение\n", output)
+        self.assertEqual([name.upper() for name in SECTIONS], re.findall(r"(?m)^  \[.\]  ([А-ЯЁ][А-ЯЁ ]+?)  ", output))
+        for row in (shown(1, "[ ]", "не описано"), shown(2, "[~]", "нет сценариев"), shown(3, "[-]", "не нужно, интерфейса нет"), shown(4, "[x]", "есть"), shown(11, "[?]", "НЕ ЗАПОЛНЕНО")):
+            self.assertIn(row, output)
+        self.assertIn("[?] не заполнено", output)
 
     def test_missing_local_document_is_reported(self):
         self.write_map()
@@ -287,10 +288,10 @@ class TaskLaunchTest(unittest.TestCase):
                 agents.write_text(text.replace("| business-analysis.md | источник |", f"| business-analysis.md | {place} |"), encoding="utf-8")
                 errors = [error for error in check_project_map(self.project / "tasks" / "init") if "записан созданным" in error]
                 self.assertEqual(missing, bool(errors), errors)
-                self.assertEqual(missing, shown(1, "есть. Файла business-analysis.md в папке проекта нет") in self.checks("map", self.project)[1])
+                self.assertIn("[ ] business-analysis.md   записан, но файла нет" if missing else "[x] business-analysis.md   документ команды", self.checks("map", self.project)[1])
         agents.write_text(text.replace("| business-analysis.md | источник |", "| business-analysis.md | business-analysis.md |"), encoding="utf-8")
         (self.project / "business-analysis.md").write_text("Цели.", encoding="utf-8")
-        self.assertNotIn("Файла", self.checks("map", self.project)[1])
+        self.assertIn("[x] business-analysis.md   зачем, кому, какая польза", self.checks("map", self.project)[1])
 
     def test_map_without_project_records(self):
         self.project.mkdir(parents=True)
@@ -303,8 +304,8 @@ class TaskLaunchTest(unittest.TestCase):
         self.assertIn("Карты проекта ещё нет", self.checks("map", self.project)[1])
         (self.project / "AGENTS.md").write_text("| 1. Бизнес | да | кто | как | есть |\n| 5. План | да | кто | как | есть |\n", encoding="utf-8")
         output = self.checks("map", self.project)[1]
-        self.assertIn(shown(1, "есть") + "\n", output)
-        self.assertIn(shown(5, "НЕ ЗАПОЛНЕНО"), output)
+        self.assertIn(shown(1, "[x]", "есть"), output)
+        self.assertIn(shown(5, "[?]", "НЕ ЗАПОЛНЕНО"), output)
 
     def test_only_four_marks(self):
         self.assertEqual([], self.write_map(s1="Частично — нет метрик", s3="не нужно, интерфейса нет", s10="открытый вопрос"))

@@ -6,6 +6,7 @@
 # проект
 python3 checks/run.py rules projects/<проект>/
 python3 checks/run.py map projects/<проект>/
+python3 checks/run.py map projects/<проект>/ --section '<раздел>'   # или --questions, --quality, --security, --stages
 # подключение: этапы по одному, каждая команда печатает следующий
 python3 checks/run.py start projects/<проект>/tasks/init/
 python3 checks/run.py stage projects/<проект>/tasks/init/ --pace 'по шагам' --said '<слова человека>'

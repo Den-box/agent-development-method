@@ -45,7 +45,7 @@ class QualityStageTest(unittest.TestCase):
     def test_forgotten_stage_stops_connection(self):
         self.whole()
         self.assertIn("Нет nfr.md", check_quality(self.init)[0])
-        self.assertIn("Что система выдерживает: не проверяли", project_map(self.project))
+        self.assertIn("КАЧЕСТВО: что система выдерживает, ещё не проверяли", project_map(self.project))
 
     def test_skip_needs_decision_and_date(self):
         self.whole()
@@ -60,7 +60,8 @@ class QualityStageTest(unittest.TestCase):
         self.write("spec.md", spec())
         self.assertEqual([], check_quality(self.init))
         shown = project_map(self.project)
-        self.assertIn("- Надёжность: требования записаны по 2 из 2", shown)
+        self.assertIn("что система выдерживает, а что нет, 3 требования", shown)
+        self.assertRegex(shown, r"(?m)^  Надёжность +- +1 +1$")
         self.assertNotIn("не закончен", shown)
 
     def test_question_must_reach_the_person(self):

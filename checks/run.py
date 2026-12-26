@@ -95,6 +95,10 @@ def main():
     size_parser.add_argument("paths", type=Path, nargs="+")
     map_parser = sub.add_parser("map")
     map_parser.add_argument("workspace", type=Path)
+    part = map_parser.add_mutually_exclusive_group()
+    part.add_argument("--section", metavar="РАЗДЕЛ", help="один раздел подробно: «Тесты», «Выкатка» или номер")
+    for name, about in (("questions", "все открытые вопросы"), ("quality", "все требования к качеству"), ("security", "все десять проверок"), ("stages", "что вышло на шагах подключения")):
+        part.add_argument(f"--{name}", dest="view", action="store_const", const=name, help=about)
     holes = sub.add_parser("holes")
     holes.add_argument("workspace", type=Path)
     record = sub.add_parser("record-step")
@@ -131,7 +135,10 @@ def main():
         if args.command in {"rules", "map", "tasks"}:
             if not args.workspace.is_dir():
                 raise ValueError(f"нет папки проекта: {args.workspace}")
-            print({"rules": rules, "map": project_map, "tasks": task_list}[args.command](args.workspace))
+            if args.command == "map":
+                print(project_map(args.workspace, args.view, args.section))
+            else:
+                print({"rules": rules, "tasks": task_list}[args.command](args.workspace))
             if args.command == "rules" and args.workspace.parent.name != "tasks":
                 print(in_work(args.workspace))
             return 0

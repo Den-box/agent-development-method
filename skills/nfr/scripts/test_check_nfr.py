@@ -151,6 +151,29 @@ class JournalTests(unittest.TestCase):
         self.assertIn("Прогон полный", output.getvalue())
 
 
+class OverviewTests(unittest.TestCase):
+    """Числа для карты проекта совпадают с итогом проверки."""
+
+    def overview(self, **changes):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "nfr.md"
+            path.write_text(journal(**changes), encoding="utf-8")
+            path.with_name("spec.md").write_text(spec(), encoding="utf-8")
+            return c.overview(path)
+
+    def test_numbers_by_group(self):
+        found = self.overview(signs={"15": "открытый вопрос В-1", "21": ""})
+        groups = {group["name"]: group for group in found["groups"]}
+        self.assertEqual(3, len(found["needs"]))
+        self.assertEqual((0, 1, 1, 1), tuple(groups["Надёжность"][name] for name in ("held", "broken", "unknown", "waiting")))
+        self.assertEqual((1, 0, 0, 1), tuple(groups["Защищённость"][name] for name in ("held", "broken", "unknown", "left")))
+        self.assertEqual(groups["Безопасность (физическая)"]["signs"], groups["Безопасность (физическая)"]["refused"])
+
+    def test_only_unanswered_questions_wait(self):
+        self.assertEqual(["Что теряете, если пропал час данных?"], self.overview()["asked"])
+        self.assertEqual([], self.overview(questions="| В-1 | Что теряете? | Н-3 | Саша, 2026-12-26: ничего |")["asked"])
+
+
 class ReferenceTests(unittest.TestCase):
     """Список признаков и событий записан в справочнике и в шаблоне: они не должны разойтись."""
 

@@ -8,7 +8,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "nfr" / "scripts"))
 
 from check_nfr import DATE, QUESTIONS, empty, tables
-from checks_core import AGREEMENT_FIELDS, DOCUMENT_SECTIONS, LATER, RUNBOOK, SECTIONS, conflict_cards, conflict_texts, load_json, project_root
+from checks_core import AGREEMENT_FIELDS, ANY_DAY, DOCUMENT_SECTIONS, LATER, RISK, RUNBOOK, SECTIONS, UNDO, WHEN, conflict_cards, conflict_texts, load_json, project_root
 
 METHOD = Path(__file__).resolve().parents[1]
 INIT = METHOD / "pipelines" / "init.md"
@@ -216,7 +216,7 @@ def show(workspace):
     if name == "бизнес и продукт":
         lines += ["", quote_under(UNDERSTOOD), ""]
     lines += [
-        "Человек ответил и записи сделаны:" if waiting else "Записи сделаны:", again(workspace, " --done '<что узнал или сделал, одной короткой фразой словами человека>'"),
+        "Человек ответил и записи сделаны:" if waiting else "Записи сделаны:", again(workspace, " --done '<что узнал или сделал, одной фразой до 70 знаков, словами человека: она встанет на карту>'"),
         "Человек отказался от этапа:", refusal(workspace),
         "Хочет сразу к задаче, пропустив всё остальное:", refusal(workspace, "--skip-all"),
     ]
@@ -343,6 +343,7 @@ def skip(workspace, words, who, until, names=None):
     number = add_card(
         workspace, title, f"Чем обойдётся: {cost}\n\n" + (f"Не собраны: {', '.join(documents)}\n\n" if documents else ""),
         "критические данные" if "пароли" in names else "обычная", who, "вернуться к этапу", f"вернуться к этапу: {', '.join(names)}", until, f"записать, «{words.strip()}», {who}, {today}",
+        price(names[0]) if len(names) == 1 else ", ".join(NOT_DONE[name] for name in names),
     )
     for name in names:
         save(workspace, {"name": name, "status": "пропущен", "result": words.strip(), "who": who, "date": today, "card": f"К-{number}"})
@@ -363,14 +364,14 @@ def check_person(words, who, until):
         raise ValueError("--until — дата ГГГГ-ММ-ДД, когда вернуться. Не назвал — предложи свою и скажи ему") from None
 
 
-def add_card(workspace, title, about, weight, who, step, closing, until, decision):
+def add_card(workspace, title, about, weight, who, step, closing, until, decision, risk):
     """Карточка открытого вопроса в журнале проекта; номер — следующий."""
     path = project_root(workspace) / "conflicts.md"
     text = path.read_text(encoding="utf-8") if path.is_file() else "# Реестр противоречий и дыр\n"
     numbers = [int(heading.split(".", 1)[0][2:]) for body in conflict_texts(workspace) for heading, _ in conflict_cards(body)]
     number = max(numbers, default=0) + 1
     path.write_text(text.rstrip() + (
-        f"\n\n## К-{number}. {title}\n\n{about}Тип: дыра\nКритичность: {weight}\nДата открытия: {date.today().isoformat()}\nВладелец: {who}\n"
+        f"\n\n## К-{number}. {title}\n\n{about}Тип: дыра\nКритичность: {weight}\n{RISK}: {risk}\n{UNDO}: да\n{WHEN}: {ANY_DAY}\nДата открытия: {date.today().isoformat()}\nВладелец: {who}\n"
         f"Следующий шаг: {step}\nЧем закрыть: {closing}\nСрок: {until}\nСтатус: открыт\nРешение: {decision}\n"
     ), encoding="utf-8")
     return number

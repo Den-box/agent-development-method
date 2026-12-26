@@ -269,6 +269,21 @@ class ChecksTest(unittest.TestCase):
         )
         self.assertTrue(any("просрочена" in error for error in check_conflicts(self.workspace)))
 
+    def test_open_question_says_what_it_threatens(self):
+        card = "# Дыры\n\n## К-2. Чистка\nТип: дыра\nКритичность: production\nДата открытия: 2026-01-01\nВладелец: тест\nСледующий шаг: решить\nСрок: 2099-12-31\nСтатус: {status}\nРешение: ожидается\n{more}"
+        def errors(more, stage="init", status="открыт"):
+            (self.workspace / "conflicts.md").write_text(card.format(more=more, status=status), encoding="utf-8")
+            return check_conflicts(self.workspace, stage)
+        self.assertEqual(3, len(errors("")))
+        self.assertEqual([], errors("", "package"), "старые карточки идущую задачу не останавливают")
+        self.assertEqual([], errors("", status="разрешён"))
+        good = "Чем грозит: сотрёт лишнее\nМожно вернуть: нет\nКогда: 2099-01-05\n"
+        self.assertEqual([], errors(good))
+        self.assertEqual([], errors(good.replace("2099-01-05", "в любой день")))
+        for old, new in (("нет", "наверное"), ("2099-01-05", "скоро"), ("сотрёт лишнее", "<что случится>"), ("нет", "да / нет")):
+            with self.subTest(new=new):
+                self.assertEqual(1, len(errors(good.replace(old, new, 1))))
+
     def test_impact_doc_hole_and_scale_mapping(self):
         impact = json.loads((self.workspace / "impact.json").read_text(encoding="utf-8"))
         impact["answers"][2] = {"question": "3", "answer": "yes", "evidence": "rule.md"}

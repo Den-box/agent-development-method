@@ -240,19 +240,45 @@ def check(text, spec, only=None):
     for code, source, event in template_rows(SYSTEM, 0, (1, 2)):
         row = next((row for row in found.get(SYSTEM, []) if row and row[0].replace("C", "С") == code), None)
         errors += [f"{code}: событие «{event}» пропущено"] if row is None else outcome(row[-1], f"{code} {event}", needs, questions)[1]
-    groups, placed = {}, set()
-    for number, group, name in template_rows(COVERAGE, 0, (1, 2)):
-        row = next((row for row in found.get(COVERAGE, []) if row and row[0] == number), None)
-        kind, problems = (None, [f"Признак {number} «{name}» пропущен"]) if row is None else outcome(row[-1], f"Признак {number} «{name}»", needs, questions)
-        errors += problems
-        ids = NEED.findall(row[-1]) if row and kind == "требование" else []
-        groups.setdefault(group, []).append((kind, ids))
-        placed.update(ids)
-    errors += unplaced(set(needs), placed)
+    groups, problems = coverage(found, needs, questions)
+    errors += problems
+    errors += unplaced(set(needs), {item for kinds in groups.values() for _, ids in kinds for item in ids})
     if not any(row and not empty(row[0]) for row in found.get(CONFLICTS, [])):
         errors.append("Споры требований не разобраны: назови их или напиши «нет» и почему")
     states = {title: state(row) for title, row in needs.items()}
     return errors, summary_groups(groups, states) + summary_needs(needs.values())
+
+
+def coverage(found, needs, questions):
+    """Итог по каждому из 37 признаков: группа → список (вид, номера требований)."""
+    groups, errors = {}, []
+    for number, group, name in template_rows(COVERAGE, 0, (1, 2)):
+        row = next((row for row in found.get(COVERAGE, []) if row and row[0] == number), None)
+        kind, problems = (None, [f"Признак {number} «{name}» пропущен"]) if row is None else outcome(row[-1], f"Признак {number} «{name}»", needs, questions)
+        errors += problems
+        groups.setdefault(group, []).append((kind, NEED.findall(row[-1]) if row and kind == "требование" else []))
+    return groups, errors
+
+
+def overview(journal):
+    """Прогон данными, а не строками: из них карта проекта собирает свою таблицу. Полноту проверяет check_files."""
+    journal = Path(journal)
+    spec = journal.with_name("spec.md")
+    found = tables(journal.read_text(encoding="utf-8"))
+    needs = {row[0]: row for row in need_rows(spec.read_text(encoding="utf-8") if spec.is_file() else "") if NEED.fullmatch(row[0])}
+    questions = {row[0]: row for row in found.get(QUESTIONS, []) if row and QUESTION.fullmatch(row[0]) and not all(empty(cell) for cell in row[1:])}
+    groups = []
+    for name, kinds in coverage(found, needs, questions)[0].items():
+        numbers = {item for _, ids in kinds for item in ids if item in needs}
+        states = [state(needs[item]) for item in numbers]
+        groups.append({
+            "name": name, "needs": sorted(numbers, key=order), "held": states.count(0), "broken": states.count(1), "unknown": len(states) - states.count(0) - states.count(1),
+            "waiting": sum(kind == "вопрос" for kind, _ in kinds), "refused": sum(kind == "не нужно" for kind, _ in kinds),
+            "left": sum(kind is None for kind, _ in kinds), "signs": len(kinds),
+        })
+    # Человек не ответил — в клетке нет ничего, кроме «ждёт» и даты.
+    asked = [row[1] for row in questions.values() if len(row) == 4 and (empty(row[3]) or "ждёт" in row[3].lower())]
+    return {"groups": groups, "needs": list(needs.values()), "asked": asked}
 
 
 def unplaced(needs, placed):

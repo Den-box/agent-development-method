@@ -521,6 +521,49 @@ def conflict_texts(workspace):
     return result
 
 
+# По этим полям карта проекта показывает то, что потом не исправить.
+RISK, UNDO, WHEN, ANY_DAY = "Чем грозит", "Можно вернуть", "Когда", "в любой день"
+SETTLED = ("разрешён", "принят как факт")
+
+
+def card_field(body, field):
+    """Значение поля карточки одной строкой; заготовка из шаблона — это пусто."""
+    match = re.search(rf"(?m)^{re.escape(field)}:[ \t]*(.*)$", body)
+    value = match.group(1).strip() if match else ""
+    return "" if "<" in value and ">" in value or value.lower() in {"да / нет", "гггг-мм-дд / в любой день"} else value
+
+
+def is_open(body):
+    return not card_field(body, "Статус").lower().startswith(SETTLED)
+
+
+def undo(body):
+    """Можно ли вернуть, если случится: True, False или None — не записано."""
+    value = card_field(body, UNDO).lower()
+    return False if re.match(r"нет\b", value) else True if re.match(r"да\b", value) else None
+
+
+def happens(body):
+    """Когда может случиться: дата, «в любой день» или None — не записано."""
+    value = card_field(body, WHEN).lower()
+    if value.startswith(ANY_DAY):
+        return ANY_DAY
+    try:
+        return date.fromisoformat(value[:10])
+    except ValueError:
+        return None
+
+
+def check_consequences(heading, body):
+    """У открытого вопроса сказано, чем он грозит, можно ли это вернуть и когда случится."""
+    errors = [] if card_field(body, RISK) else [f"{heading}: нет поля {RISK}: что случится, одной фразой словами человека"]
+    if undo(body) is None:
+        errors.append(f"{heading}: «{UNDO}» — «да» или «нет»: если это случится, можно ли вернуть как было")
+    if happens(body) is None:
+        errors.append(f"{heading}: «{WHEN}» — дата ГГГГ-ММ-ДД или «{ANY_DAY}»")
+    return errors
+
+
 def conflict_cards(text):
     matches = list(re.finditer(r"(?m)^## (К-\d+\. .+)$", text))
     for index, match in enumerate(matches):
@@ -547,6 +590,9 @@ def check_conflicts(workspace, stage="package"):
         for field in required:
             if not re.search(rf"(?m)^{re.escape(field)}:\s*\S+", body):
                 errors.append(f"{heading}: нет поля {field}")
+        # Требуем при подключении: старые карточки идущую задачу не останавливают, карта сама назовёт, сколько их.
+        if stage == "init" and is_open(body):
+            errors += check_consequences(heading, body)
         status = re.search(r"(?m)^Статус:\s*(.+)$", body)
         criticality = re.search(r"(?m)^Критичность:\s*(.+)$", body)
         deadline = re.search(r"(?m)^Срок:\s*(.+)$", body)

@@ -4,12 +4,13 @@ import shlex
 import subprocess
 from pathlib import Path
 
-from checks_core import ABOUT, AGREEMENT_FIELDS, SECTIONS, agreements, conflict_cards, conflict_texts, load_json, missing_documents, project_root, project_sections, quality_run, run_checks, section_mark, task_exceptions
+from checks_core import AGREEMENT_FIELDS, SECTIONS, agreements, conflict_cards, conflict_texts, load_json, project_root, project_sections, run_checks, task_exceptions
 from events import ask_to_record, show as show_events
-from onboarding import begin, not_done, show, skipped
+from onboarding import begin, show
 from owners import nobody_reviews
 from security import check_security
 from tracking import add_tables, epic_of, find_row, is_epic, layers_report, new_card, next_mark, on_stage, one_line, row_title, set_row, small
+from view import show as show_view
 
 STAGES = ("init", "after-a", "after-e", "package")
 ASK = "ask"
@@ -126,85 +127,14 @@ def rules(workspace):
     return "\n".join(lines)
 
 
-def project_map(workspace):
-    """Карта одиннадцати разделов: человек может попросить её в любой момент."""
+def project_map(workspace, view=None, section=None):
+    """Карта проекта целиком или один её блок подробно: человек может попросить её в любой момент."""
     path = project_root(workspace) / "AGENTS.md"
     # Строка со старым названием — не этот раздел: её пометку не показываем как настоящую.
     found = {number: columns for number, columns in project_sections(workspace).items() if columns[0] == f"{number}. {SECTIONS[number - 1]}"}
     if not found:
         return f"Карты проекта ещё нет: в {path} нет раздела «Карта проекта» с одиннадцатью разделами методики. Скажи об этом человеку и заполни карту по pipelines/init.md"
-    lines = [
-        connected_as(workspace),
-        "",
-        "Карта проекта — всё, что нужно продукту от идеи до сопровождения, и что из этого есть у вас.",
-        "Пометки: «есть»; «частично» — есть не всё; «открытый вопрос» — нет или не знаем; «не нужно» — и почему.",
-        "",
-    ]
-    waiting = []
-    missing = missing_documents(workspace)
-    for number, name in enumerate(SECTIONS, 1):
-        mark = section_mark(found[number])[0] if number in found else None
-        lines.append(f"{number}. {name} — {ABOUT[number - 1]}: {found[number][-1] if mark else 'НЕ ЗАПОЛНЕНО — проверь и поставь пометку'}" + (f". Файла {missing[number]} в папке проекта нет — проверь источник" if number in missing else ""))
-        if mark in {None, "открытый вопрос", "частично"}:
-            waiting.append(name)
-    lines.append(f"Чего не хватает: {', '.join(waiting)}" if waiting else "Открытых вопросов в разделах нет")
-    quality = quality_run(workspace)
-    if quality is None:
-        lines += ["", "Что система выдерживает: не проверяли"]
-    else:
-        lines += ["", "Что система выдерживает (8 групп, 37 признаков):", *quality[1]]
-        if quality[0]:
-            lines.append(f"Прогон по качеству не закончен, замечаний {len(quality[0])}: python3 skills/nfr/scripts/check_nfr.py {project_root(workspace) / 'nfr.md'}")
-    lines += ["", *recorded(workspace)]
-    lines.append(f"Для тебя, человеку не показывай: покажи отчёт целиком, не сокращай и не пересказывай. Пометка устарела — сначала поправь её в {path}, раздел «Карта проекта»")
-    return "\n".join(lines)
-
-
-def connected_as(workspace):
-    """Как называть проект: пропущенное звучит всегда, иначе неполное подключение выглядит полным."""
-    missed = [item["name"] for item in skipped(project_root(workspace) / "tasks" / "init")]
-    state = "Проект подключён" if project_connected(workspace) else "Проект ещё не подключён: проверка подключения не пройдена"
-    if not missed:
-        return state
-    return "\n".join([f"{state}, пропущено: {', '.join(missed)}. Чем это обходится:", *not_done(missed)])
-
-
-# Что человек найдёт в записях, его словами.
-RECORDS = {
-    "business-analysis.md": "зачем продукт, для кого и какая польза",
-    "vision.md": "цели и границы на одной странице",
-    "product.md": "кто пользуется и какие есть сценарии",
-    "design.md": "экраны и их состояния",
-    "spec.md": "правила, данные и что система должна выдерживать",
-    "contract.md": "что система принимает и что отвечает",
-    "architecture.md": "как всё устроено",
-    "testing.md": "что проверяют тесты и как их запускать",
-    "environment.md": "команды, которые точно работают",
-    "runbook.md": "как выкатить и вернуть назад, как узнать о сбое, кто чинит",
-    "layers.md": "сверка: каждый сценарий от цели до тестов",
-    "nfr.md": "ход проверки по 37 признакам",
-    "conflicts.md": "открытые вопросы",
-}
-
-
-def recorded(workspace):
-    """Что записано, что пропущено и какими словами это вызвать."""
-    project = project_root(workspace)
-    lines = [f"Что записано (папка {project}):"]
-    cards = [body for text in conflict_texts(project / "tasks" / "init") for _, body in conflict_cards(text)]
-    waiting = [body for body in cards if re.search(r"(?m)^Статус:\s*открыт", body)]
-    disputes = sum(bool(re.search(r"(?mi)^Тип:\s*противоречие", body)) for body in waiting)
-    opened = f", сейчас {len(waiting)}" + (f", из них не сходится между собой: {disputes}" if disputes else "")
-    for name, about in RECORDS.items():
-        if (project / name).is_file():
-            lines.append(f"- {name} — {about}" + (opened if name == "conflicts.md" else ""))
-    absent = [about for name, about in RECORDS.items() if not (project / name).is_file()]
-    if absent:
-        lines += ["Ещё не записано:", *(f"- {about}" for about in absent)]
-    missed = skipped(project / "tasks" / "init")
-    lines += ["", "Как это вызвать — скажите агенту:", "- «покажи карту» — этот отчёт", "- «покажи открытые вопросы» — весь список", "- «покажи задачи» — что в работе и кого ждём"]
-    lines += [f"- «вернёмся к этапу: {item['name']}» — продолжить с пропущенного места" for item in missed]
-    return lines
+    return show_view(workspace, view, section)
 
 
 def command(name, workspace, stage=None, repo=None, base=None):
@@ -225,7 +155,7 @@ def next_action(workspace, done, repo=None, base=None):
     if is_init(workspace):
         if done == "init":
             task = Path(workspace).parent / "<задача>"
-            return f"Дальше обязательно: покажи отчёт «вы здесь» — его печатает checks/run.py map. Каждая задача, даже мелкий баг, начинается с карточки:\npython3 checks/run.py start {task} --title '<название>' --request '<слова человека дословно>'"
+            return f"Дальше обязательно: покажи карту — её печатает checks/run.py map. Каждая задача, даже мелкий баг, начинается с карточки:\npython3 checks/run.py start {task} --title '<название>' --request '<слова человека дословно>'"
         if done == "start":
             return "Дальше обязательно — этапы подключения по одному, эту команду повторяй после каждого:\n\n" + show(workspace)
         return "Дальше обязательно: заверши подключение по pipelines/init.md и проверь его:\n" + command("next", workspace, "init", repo)

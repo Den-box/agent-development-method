@@ -297,7 +297,10 @@ class OnboardingTest(unittest.TestCase):
         self.assertTrue((task / "task.md").is_file())
         self.assertIn("Делаю сам: только читаю", result.stdout)
         self.assertIn("Никогда: применять найденные пароли", result.stdout)
-        self.assertIn("Проект подключён, пропущено: пароли, осмотр", self.report())
+        shown = self.report()
+        self.assertRegex(shown, r"КАРТА ПРОЕКТА: demo +подключён \d\d\.\d\d\.\d{4}\n")
+        for row in ("[ ]  Пароли              не искал", "[ ]  Права               только читаю код", "НЕ ВЕРНУТЬ, ЕСЛИ СЛУЧИТСЯ: не знаю, проект не читал"):
+            self.assertIn(row, shown)
 
     def test_straight_to_task_from_the_middle_keeps_what_is_done(self):
         self.to_questions()
