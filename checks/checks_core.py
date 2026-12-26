@@ -62,7 +62,15 @@ ABOUT = (
 MARKS = ("есть", "частично", "открытый вопрос", "не нужно")
 # Статусы документа. «Позже» — ещё не собирали: соберёт скилл слоя, когда слой заденет задача.
 LATER = "позже"
-DOCUMENT_STATUSES = ("создан", LATER, "дыра", "отключён", "нет ответа")
+# «Не нужен» — предмета у проекта нет: например, нет экранов или другим программам нечего обещать. «Отключён» — человек не хочет.
+NEEDLESS_DOC = "не нужен"
+DOCUMENT_STATUSES = ("создан", LATER, "дыра", "отключён", NEEDLESS_DOC, "нет ответа")
+# Что проект обещает другим программам: слово, с которого начинается вторая колонка строки «Контракт» → что в документе.
+CONTRACT = "Контракт"
+CONTRACT_KINDS = {
+    "чужой API": "что отвечает чужой сервер", "API": "запросы и ответы", "события": "что приходит и уходит", "файлы": "формат обмена",
+    "команды": "команды и ключи", "библиотека": "функции для чужого кода",
+}
 # Какой раздел карты описывает документ: пометка «есть» не должна спорить с дырой в документе.
 DOCUMENT_SECTIONS = {
     "business-analysis.md": 1, "vision.md": 1, "product.md": 2, "design.md": 3, "spec.md": 4, "Контракт": 4, "architecture.md": 5,
@@ -642,10 +650,20 @@ def document_rows(workspace):
     return {row[0].lower(): row for row in rows if len(row) >= 3}
 
 
+def document_status(cell):
+    """Статус из карты документов: «не нужен, сервер отдаёт страницы» → («не нужен», «сервер отдаёт страницы»)."""
+    match = re.fullmatch(rf"({'|'.join(DOCUMENT_STATUSES)})(?:\s*[,.:;—–-]\s*(.*))?", cell.strip(), re.I)
+    return (match.group(1).lower(), (match.group(2) or "").strip()) if match else ("", "")
+
+
+def contract_kind(cell):
+    return next((kind for kind in CONTRACT_KINDS if re.match(rf"{re.escape(kind)}(?!\w)", cell.strip(), re.I)), "")
+
+
 def layer_disabled(workspace, document):
     rows = document_rows(workspace)
-    statuses = [rows[name][2].lower() for name in (part.strip().lower() for part in document.split(",")) if name in rows]
-    return bool(statuses) and all(status == "отключён" for status in statuses)
+    statuses = [document_status(rows[name][2])[0] for name in (part.strip().lower() for part in document.split(",")) if name in rows]
+    return bool(statuses) and all(status in {"отключён", NEEDLESS_DOC} for status in statuses)
 
 
 def written(workspace, number, place):
@@ -695,6 +713,9 @@ def check_impact(workspace, repo=None, base=None):
         if answer["answer"] == "no":
             continue
         document, skill = SCALE_LAYERS[question]
+        if question == "4" and document_status(document_rows(workspace).get(CONTRACT.lower(), ["", "", ""])[2])[0] == NEEDLESS_DOC:
+            errors.append("Вопрос 4: задача меняет контракт, а в карте документов он «не нужен». Предмет появился — поправь строку «Контракт»: что это и статус")
+            continue
         if layer_disabled(workspace, document):
             continue
         doc = answer.get("doc")
@@ -855,9 +876,12 @@ def check_project_map(workspace):
                 errors.append(f"В карте документов нет строки {document}")
             continue
         columns = [column.strip() for column in row.strip().strip("|").split("|")]
-        if len(columns) < 3 or columns[2] not in DOCUMENT_STATUSES:
+        status, reason = document_status(columns[2]) if len(columns) > 2 else ("", "")
+        if not status:
             errors.append(f"{document}: статус должен быть одним из: {', '.join(DOCUMENT_STATUSES)}")
             continue
+        if status == NEEDLESS_DOC and not reason:
+            errors.append(f"{document}: у «{NEEDLESS_DOC}» напиши через запятую, почему")
         if columns[2] in {"дыра", "нет ответа", LATER}:
             open_sections.update(dict.fromkeys(document_sections(document), (document, columns[2])))
         if columns[2] in {"дыра", "нет ответа"}:

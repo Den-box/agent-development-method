@@ -285,13 +285,18 @@ class OnboardingTest(unittest.TestCase):
 
     def test_start_learns_what_matters_most(self):
         agents = self.project / "AGENTS.md"
-        agents.write_text("## Важнее всего\n\n- Входы в систему: API\n- Важные данные: <какие>\n", encoding="utf-8")
+        text = "## Важнее всего\n\n- Входы в систему: API\n- Важные данные: <какие>\n\n| Контракт | API | позже | — | — |\n"
+        agents.write_text(text, encoding="utf-8")
         self.assertEqual([], check_essentials(self.init))
         (self.init / "stages.json").write_text('[{"name": "осмотр", "status": "пройден"}, {"name": "где всё работает", "status": "пропущен"}, {"name": "бизнес и продукт", "status": "пройден"}]', encoding="utf-8")
         errors = check_essentials(self.init)
         self.assertEqual(2, len(errors))
         self.assertIn("«Важные данные»", errors[0])
         self.assertIn("«Главные цели качества»", errors[1])
+        agents.write_text(text.replace("| API |", "| нет |"), encoding="utf-8")
+        self.assertIn("не решено, что проект обещает другим программам", check_essentials(self.init)[0])
+        agents.write_text(text.replace("| API | позже |", "| нет | не нужен, сервер сам отдаёт страницы |"), encoding="utf-8")
+        self.assertEqual(errors, check_essentials(self.init))
         template = AGENTS_TEMPLATE.read_text(encoding="utf-8")
         for field in ESSENTIALS:
             self.assertIn(f"\n- {field}: <", template)

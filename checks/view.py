@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "nfr" / 
 
 from check_nfr import overview, state
 from checks_core import (
-    ABOUT, OLD_SECTIONS, RISK, RUNBOOK, RUNBOOK_SECTIONS, SECTIONS, card_field, conflict_cards, document_rows, happens,
+    ABOUT, CONTRACT, CONTRACT_KINDS, NEEDLESS_DOC, OLD_SECTIONS, RISK, RUNBOOK, RUNBOOK_SECTIONS, SECTIONS, card_field, conflict_cards, contract_kind, document_rows, document_status, happens,
     is_open, load_json, project_root, project_sections, quality_run, section_mark, undo,
 )
 from onboarding import DEEP, WHOLE
@@ -28,7 +28,7 @@ FILES = {
     1: (("business-analysis.md", "business-analysis.md", "зачем, кому, какая польза"), ("vision.md", "vision.md", "цели и границы")),
     2: (("product.md", "product.md", "роли и сценарии"),),
     3: (("design.md", "design.md", "экраны и состояния"),),
-    4: (("spec.md", "spec.md", "правила, данные, нормы"), ("Контракт", "контракт API", "запросы и ответы"), ("nfr.md", "nfr.md", "проверка качества")),
+    4: (("spec.md", "spec.md", "правила, данные, нормы"), (CONTRACT, "контракт", "обмен с другими системами"), ("nfr.md", "nfr.md", "проверка качества")),
     5: (("architecture.md", "architecture.md", "части и связи"), ("ADR", "adr/", "почему решили так")),
     6: (("AGENTS.md", "AGENTS.md (записи)", "что вы ответили агенту"),),
     7: (("testing.md", "testing.md", "что проверяют тесты"),),
@@ -110,10 +110,12 @@ def file_state(project, rows, key, about):
         run = quality_run(project)
         return (NO, about) if run is None else (PART if run[0] else YES, "проверка не закончена" if run[0] else about)
     row = rows.get(key.lower(), ["", "", ""])
-    place, status = row[1], row[2].lower()
+    place, status = row[1], document_status(row[2])[0]
     team = exists and key != "ADR" and TEAM in path.read_text(encoding="utf-8")
+    if status == NEEDLESS_DOC and not exists:
+        return None, about
     if status == "отключён":
-        return NEEDLESS, about
+        return NEEDLESS, "отказались вести"
     if status != "создан":
         return (PART if exists else NO), about
     if team or (exists and re.search(r"https?://", place)):
@@ -134,8 +136,12 @@ def sections(project):
         mark, reason = section_mark(cells) if known else (None, "")
         files = []
         for key, shown, about in FILES[number]:
+            if key == CONTRACT and (kind := contract_kind(rows.get(key.lower(), ["", ""])[1])):
+                shown, about = f"контракт: {kind}", CONTRACT_KINDS[kind]
             icon, text = file_state(project, rows, key, about)
-            files.append((NEEDLESS if mark == "не нужно" and icon == NO else icon, shown, text))
+            # Предмета нет — нет и строки: карта показывает файлы этого проекта, а не полный список методики.
+            if icon and not (mark == "не нужно" and icon in {NO, NEEDLESS}):
+                files.append((icon, shown, text))
         now = plain(reason) or NOW[mark]
         now = f"{mark}, {now}" if mark == "не нужно" and reason else now
         if number == CODE_SECTION:

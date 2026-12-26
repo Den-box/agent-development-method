@@ -309,6 +309,16 @@ class ChecksTest(unittest.TestCase):
         actual = {number: (doc.replace("`", "").strip(), skill.replace("`", "").strip()) for number, doc, skill in rows}
         self.assertEqual(SCALE_LAYERS, actual)
 
+    def test_needless_contract_disputes_with_task_that_changes_it(self):
+        agents = self.workspace / "AGENTS.md"
+        (self.workspace / "impact.json").write_text(json.dumps({"answers": [{"question": str(number), "answer": "yes" if number == 4 else "no", "evidence": "код"} for number in range(1, 9)]}), encoding="utf-8")
+        agents.write_text("| Контракт | нет | не нужен, сервер сам отдаёт страницы | — | — |\n", encoding="utf-8")
+        self.assertIn("Предмет появился", check_impact(self.workspace)[0])
+        agents.write_text("| Контракт | нет | отключён | — | — |\n", encoding="utf-8")
+        self.assertEqual([], check_impact(self.workspace))
+        agents.write_text("| design.md | нет | не нужен | — | — |\n", encoding="utf-8")
+        self.assertIn("design.md: у «не нужен» напиши через запятую, почему", check_project_map(self.workspace))
+
     def test_project_map_and_package_impact(self):
         documents = ("business-analysis.md", "vision.md", "product.md", "design.md", "spec.md", "Контракт", "architecture.md")
         rows = "\n".join(f"| {name} | источник | создан | проверено | подтверждено |" for name in documents)

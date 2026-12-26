@@ -8,7 +8,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "nfr" / "scripts"))
 
 from check_nfr import DATE, QUESTIONS, empty, tables
-from checks_core import AGREEMENT_FIELDS, ANY_DAY, DOCUMENT_SECTIONS, LATER, RISK, RUNBOOK, SECTIONS, UNDO, WHEN, conflict_cards, conflict_texts, load_json, project_root
+from checks_core import AGREEMENT_FIELDS, ANY_DAY, CONTRACT, CONTRACT_KINDS, DOCUMENT_SECTIONS, LATER, RISK, RUNBOOK, SECTIONS, UNDO, WHEN, conflict_cards, conflict_texts, contract_kind, document_rows, document_status, load_json, project_root
 
 METHOD = Path(__file__).resolve().parents[1]
 INIT = METHOD / "pipelines" / "init.md"
@@ -112,7 +112,9 @@ def check_essentials(workspace):
     path = project_root(workspace) / "AGENTS.md"
     text = path.read_text(encoding="utf-8") if path.is_file() else ""
     found = {field: re.search(rf"(?m)^- {field}:[ \t]*(\S.*)$", text) for field in ESSENTIALS}
-    return [
+    row = document_rows(workspace).get(CONTRACT.lower(), ["", "", ""])
+    undecided = finished(workspace, "осмотр") and not straight_to_task(workspace) and not contract_kind(row[1]) and document_status(row[2])[0] not in {"не нужен", "отключён"}
+    return ([f"Карта документов, «{CONTRACT}»: не решено, что проект обещает другим программам. Начни вторую колонку с одного из: {', '.join(CONTRACT_KINDS)}. Обещать нечего — статус «не нужен, <почему>»"] if undecided else []) + [
         f"AGENTS.md проекта, «Важнее всего»: не заполнено «{field}». Спроси человека; не знает — «не названо»"
         for field, stage in ESSENTIALS.items() if finished(workspace, stage) and (not found[field] or found[field].group(1).startswith("<"))
     ]

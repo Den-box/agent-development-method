@@ -70,8 +70,24 @@ class SectionsTest(ViewTest):
             "| product.md | https://wiki.example.test/p | создан | — | — |\n| ADR | docs/adr в репозитории | создан | — | — |", {3: "не нужно, сайта нет"},
         )
         shown = self.shown()
-        for row in ("[~] spec.md                правила", "[x] architecture.md        части", "[-] design.md", "[ ] контракт API           записан, но файла нет", "[x] product.md             документ команды", "[x] adr/                   документ команды", "[ ] vision.md"):
+        for row in ("[~] spec.md                правила", "[x] architecture.md        части", "[ ] контракт               записан, но файла нет", "[x] product.md             документ команды", "[x] adr/                   документ команды", "[ ] vision.md"):
             self.assertIn(row, shown)
+        self.assertNotIn("design.md", shown, "экранов нет — нет и файла")
+
+    def test_contract_depends_on_what_project_gives_to_others(self):
+        row = "| Контракт | {} | {} | — | — |"
+        self.agents(row.format("нет", "не нужен, сервер сам отдаёт страницы"))
+        self.assertNotIn("контракт", self.shown().lower())
+        self.assertNotIn("API", self.shown())
+        for place, name, about in (("API; /openapi.json", "контракт: API", "запросы и ответы"), ("чужой API, https://api.example.test/docs", "контракт: чужой API", "документ команды"), ("команды: --help", "контракт: команды", "команды и ключи"), ("события, очередь", "контракт: события", "что приходит и уходит")):
+            with self.subTest(place=place):
+                self.agents(row.format(place, "создан" if "http" in place else "дыра"))
+                self.assertRegex(self.shown(), rf"{name} +{about}")
+        self.agents(row.format("нет", "позже"))
+        self.assertRegex(self.shown(), r"\[ \] контракт +обмен с другими системами")
+        self.write("contract.md", "GET /orders")
+        self.agents(row.format("нет", "не нужен, сервер сам отдаёт страницы"))
+        self.assertIn("[~] контракт", self.shown(), "файл есть, а записан ненужным: молча не прячем")
 
     def test_team_document_with_our_file(self):
         self.write("spec.md", "# Документ ведёт команда\n\n- Где лежит: Notion\n")
