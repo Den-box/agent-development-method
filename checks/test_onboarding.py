@@ -283,6 +283,14 @@ class OnboardingTest(unittest.TestCase):
     def report(self):
         return subprocess.run([sys.executable, str(METHOD / "checks" / "run.py"), "map", str(self.project)], capture_output=True, encoding="utf-8").stdout
 
+    def test_rights_step_names_protection_level_and_asks_about_libraries(self):
+        for name in ("пароли", "осмотр", "документы", "команда и процесс", "где всё работает"):
+            self.run_command("stage", "--skip", "не надо", "--which", name, "--who", "Саша", "--until", "2027-01-15")
+        output = self.run_command("stage")[1]
+        self.assertIn("Шаг 3 из 5: права", output)
+        self.assertIn("уровень по стандарту OWASP ASVS", output)
+        self.assertIn("Названия и версии уйдут в открытую базу", output)
+
     def test_straight_to_task_from_the_very_start(self):
         code, output = self.skip_all()
         self.assertEqual(0, code, output)
@@ -292,6 +300,8 @@ class OnboardingTest(unittest.TestCase):
         self.assertEqual(1, (self.project / "conflicts.md").read_text(encoding="utf-8").count("## К-"))
         result = self.connect()
         self.assertEqual(0, result.returncode, result.stdout)
+        self.assertIn("Карту не показывай", result.stdout)
+        self.assertNotIn("покажи карту —", result.stdout)
         task, result = self.new_task()
         self.assertEqual(0, result.returncode, result.stdout)
         self.assertTrue((task / "task.md").is_file())

@@ -6,7 +6,7 @@ from pathlib import Path
 
 from checks_core import AGREEMENT_FIELDS, SECTIONS, agreements, conflict_cards, conflict_texts, load_json, project_root, project_sections, run_checks, task_exceptions
 from events import ask_to_record, show as show_events
-from onboarding import begin, show
+from onboarding import begin, straight_to_task, show
 from owners import nobody_reviews
 from security import check_security
 from tracking import add_tables, epic_of, find_row, is_epic, layers_report, new_card, next_mark, on_stage, one_line, row_title, set_row, small
@@ -155,7 +155,8 @@ def next_action(workspace, done, repo=None, base=None):
     if is_init(workspace):
         if done == "init":
             task = Path(workspace).parent / "<задача>"
-            return f"Дальше обязательно: покажи карту — её печатает checks/run.py map. Каждая задача, даже мелкий баг, начинается с карточки:\npython3 checks/run.py start {task} --title '<название>' --request '<слова человека дословно>'"
+            say = "скажи человеку, что не сделано: текст напечатала команда stage --skip-all. Карту не показывай, он торопится к задаче" if straight_to_task(workspace) else "покажи карту — её печатает checks/run.py map"
+            return f"Дальше обязательно: {say}. Каждая задача, даже мелкий баг, начинается с карточки:\npython3 checks/run.py start {task} --title '<название>' --request '<слова человека дословно>'"
         if done == "start":
             return "Дальше обязательно — этапы подключения по одному, эту команду повторяй после каждого:\n\n" + show(workspace)
         return "Дальше обязательно: заверши подключение по pipelines/init.md и проверь его:\n" + command("next", workspace, "init", repo)

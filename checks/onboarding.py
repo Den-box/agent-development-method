@@ -38,7 +38,7 @@ DEEP = {
     "качество": "### Что система выдерживает",
 }
 EVERY = (*STAGES, *DEEP)
-OVERVIEW, UNDERSTOOD = "## Подробный разбор: слои", "**Как понял продукт:**"
+OVERVIEW, UNDERSTOOD, GUARD = "## Подробный разбор: слои", "**Как понял продукт:**", "**Защита и библиотеки.**"
 # Слой → скилл, документы, которые он собирает, и столбец в сверке.
 LAYERS = {
     "бизнес": ("business-analysis", ("business-analysis.md", "vision.md"), "Бизнес"),
@@ -52,7 +52,7 @@ LAYERS = {
 DOCUMENTS = {"бизнес и продукт": ("product.md", "vision.md"), **{name: documents for name, (_, documents, _) in LAYERS.items()}}
 CHAIN, ASKED = "От цели до тестов", "Вопросы человеку"
 # Записи stages.json, которые не этапы: когда начали, как человек решил идти и просил ли разобрать весь проект.
-BEGIN, PACE, WHOLE = "начало", "как идём", "подробный разбор"
+BEGIN, PACE, WHOLE, DIRECT = "начало", "как идём", "подробный разбор", "сразу к задаче"
 PACES = ("по шагам", "всё подряд")
 # Здесь ответ человека и есть работа: ждать его нужно всегда.
 ASKING = ("документы", "команда и процесс", "где всё работает", "права", "где хранить записи", "бизнес и продукт")
@@ -91,6 +91,11 @@ def passed(workspace):
 def deep(workspace):
     """Просил ли человек разобрать весь проект."""
     return WHOLE in passed(workspace)
+
+
+def straight_to_task(workspace):
+    """Человек торопился к задаче: карту ему не показывают, пока сам не попросит."""
+    return DIRECT in passed(workspace)
 
 
 def route(workspace):
@@ -211,6 +216,8 @@ def show(workspace):
             lines += ["Назвал, что пропустить:", refusal(workspace) + " --which '<экраны, тесты>'", "Потом — сам слой."]
     if words_for(name):
         lines += ["Скажи человеку, подставив своё вместо <…>" + (", и дождись ответа:" if waiting else ". Идём всё подряд: ответа не жди, продолжай:"), "", spoken(words_for(name), waiting), ""]
+    if name == "права":
+        lines += ["Тем же сообщением назови уровень защиты и спроси про библиотеки; уровень определи по skills/security/SKILL.md, «Уровень защиты»:", "", quote_under(GUARD), ""]
     if name in WORK:
         lines.append(WORK[name] if waiting else re.sub(r"^Получил «да» — (.)", lambda match: match.group(1).upper(), WORK[name]))
     if name == "бизнес и продукт":
@@ -382,6 +389,7 @@ def skip_all(workspace, words, who, until):
     left = [name for name in route(workspace) if name not in passed(workspace)]
     if not left:
         return show(workspace)
+    save(workspace, {"name": DIRECT, "status": "выбрано", "said": words.strip()})
     skip(workspace, words, who, until, left)
     project, today = project_root(workspace), date.today().isoformat()
     fresh = draft_agents(workspace, who, today)
