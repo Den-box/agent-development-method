@@ -1110,7 +1110,7 @@ def run_checks(workspace, stage="package", repo=None, base=None, history=False, 
     if stage in {"init", "package"}:
         checks["runbook"] = check_runbook(workspace)
     if stage == "init":
-        from onboarding import check_stages, finished
+        from onboarding import check_essentials, check_stages, finished
         from owners import check_reviewer
 
         checks["environment_init"] = check_environment_init(workspace, repo)
@@ -1120,6 +1120,7 @@ def run_checks(workspace, stage="package", repo=None, base=None, history=False, 
         checks["reviewer"] = check_reviewer(workspace) if finished(workspace, "команда и процесс") else []
         checks["quality"] = check_quality(workspace)
         checks["stages"] = check_stages(workspace)
+        checks["essentials"] = check_essentials(workspace)
         checks["base_decisions"] = check_base(workspace)
     allowed_skips = set(checks)
     unknown_skips = set(skip or []) - allowed_skips

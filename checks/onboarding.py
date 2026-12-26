@@ -67,9 +67,10 @@ NOT_DONE = {
 SKIPPED, SKIPPED_MANY = "Пропущен этап подключения", "Пропущены этапы подключения"
 WORK = {
     "пароли": "О нём человеку уже сказало знакомство, он ответил «да». Проверь пути из просьбы по шагу 1 из pipelines/init.md и покажи находки. До этого не открывай ни одного файла проекта, даже README и AGENTS.md.",
-    "осмотр": "Получил «да» — шаг 2 из pipelines/init.md: верхний уровень всех частей, сборка и тесты, какие есть документы, кто проверяет код (CODEOWNERS, CONTRIBUTING.md). Подробно код не читай. Сработавшие команды запиши в environment.md.",
+    "осмотр": "Получил «да» — шаг 2 из pipelines/init.md: верхний уровень всех частей, сборка и тесты, какие есть документы, кто проверяет код (CODEOWNERS, CONTRIBUTING.md). Подробно код не читай. Сработавшие команды запиши в environment.md, входы в систему и важные данные — в AGENTS.md проекта, «Важнее всего» (шаблон templates/project-AGENTS.md).",
     "документы": "Прислал ссылку или путь — сначала поиск паролей, потом чтение, ссылка — в карту документов.",
-    "бизнес и продукт": "Ответил — запиши product.md и vision.md, по странице, только сказанное и найденное. Потом покажи, как понял, и дождись поправок:",
+    "где всё работает": "Последнюю поломку запиши в AGENTS.md проекта, «Важнее всего»; причину не устранили — это открытый вопрос.",
+    "бизнес и продукт": "Ответил — запиши product.md и vision.md, по странице, только сказанное и найденное, а главные цели качества по порядку — в AGENTS.md проекта, «Важнее всего». Потом покажи, как понял, и дождись поправок:",
     "сверка": "Получил «да» — заполни layers.md по skills/onboard-project/assets/layers.md, на каждое расхождение заведи карточку и задай все вопросы одним сообщением: текст в pipelines/init.md, «Сверка слоёв».",
     "качество": "Получил «да» — работай по skills/nfr/SKILL.md, «Порядок для всей системы».",
     **{
@@ -100,6 +101,21 @@ def straight_to_task(workspace):
 
 def route(workspace):
     return [*STAGES, *(DEEP if deep(workspace) else ())]
+
+
+# Что подключение узнаёт обо всей системе: строка в AGENTS.md проекта → этап, который её заполняет.
+ESSENTIALS = {"Входы в систему": "осмотр", "Важные данные": "осмотр", "Последняя поломка": "где всё работает", "Главные цели качества": "бизнес и продукт"}
+
+
+def check_essentials(workspace):
+    """Этап пройден — его строка в «Важнее всего» заполнена, хотя бы словами «не названо»."""
+    path = project_root(workspace) / "AGENTS.md"
+    text = path.read_text(encoding="utf-8") if path.is_file() else ""
+    found = {field: re.search(rf"(?m)^- {field}:[ \t]*(\S.*)$", text) for field in ESSENTIALS}
+    return [
+        f"AGENTS.md проекта, «Важнее всего»: не заполнено «{field}». Спроси человека; не знает — «не названо»"
+        for field, stage in ESSENTIALS.items() if finished(workspace, stage) and (not found[field] or found[field].group(1).startswith("<"))
+    ]
 
 
 def finished(workspace, name):
@@ -452,6 +468,8 @@ def draft_agents(workspace, who, today):
             line = f"- {field}: {cautious[field]}"
         elif field == "Никогда" and cautious:
             line = line.replace("<", "").replace(">", "")
+        elif any(line.startswith(f"- {name}:") for name in ESSENTIALS):
+            line = f"{line.split(':', 1)[0]}: не названо"
         elif line.startswith("- Коммит и дата инициализации:"):
             line = f"{line} {today}"
         elif line.startswith("- Режим:"):

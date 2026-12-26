@@ -12,7 +12,7 @@ METHOD = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(METHOD / "checks"), str(METHOD / "scripts")]
 
 from checks_core import check_environment_init, check_quality, check_records_pushed
-from onboarding import ASKING, DEEP, EVERY, LAYERS, LAYERS_TEMPLATE, NOT_DONE, STAGES, STEPS, check_layers, check_stages, price, skipped, words_for
+from onboarding import AGENTS_TEMPLATE, ASKING, DEEP, ESSENTIALS, EVERY, LAYERS, LAYERS_TEMPLATE, NOT_DONE, STAGES, STEPS, check_essentials, check_layers, check_stages, price, skipped, words_for
 from scan_secrets import labelled
 
 
@@ -282,6 +282,23 @@ class OnboardingTest(unittest.TestCase):
 
     def report(self):
         return subprocess.run([sys.executable, str(METHOD / "checks" / "run.py"), "map", str(self.project)], capture_output=True, encoding="utf-8").stdout
+
+    def test_start_learns_what_matters_most(self):
+        agents = self.project / "AGENTS.md"
+        agents.write_text("## Важнее всего\n\n- Входы в систему: API\n- Важные данные: <какие>\n", encoding="utf-8")
+        self.assertEqual([], check_essentials(self.init))
+        (self.init / "stages.json").write_text('[{"name": "осмотр", "status": "пройден"}, {"name": "где всё работает", "status": "пропущен"}, {"name": "бизнес и продукт", "status": "пройден"}]', encoding="utf-8")
+        errors = check_essentials(self.init)
+        self.assertEqual(2, len(errors))
+        self.assertIn("«Важные данные»", errors[0])
+        self.assertIn("«Главные цели качества»", errors[1])
+        template = AGENTS_TEMPLATE.read_text(encoding="utf-8")
+        for field in ESSENTIALS:
+            self.assertIn(f"\n- {field}: <", template)
+        agents.unlink()
+        (self.init / "stages.json").unlink()
+        self.skip_all()
+        self.assertNotRegex(agents.read_text(encoding="utf-8"), "Последняя поломка: <")
 
     def test_rights_step_names_protection_level_and_asks_about_libraries(self):
         for name in ("пароли", "осмотр", "документы", "команда и процесс", "где всё работает"):

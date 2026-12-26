@@ -14,7 +14,7 @@ from size import report
 from orchestrator import is_init, next_action, next_stage, project_map, record_holes, record_step, rules, start_task, stop_action
 from tracking import agree, change_status, early_part, epic, in_work, judge, levels, mark, task_list
 
-CHECK_NAMES = ("request", "tests", "steps", "sensitive", "invisible", "agents", "conflicts", "impact", "worktree", "environment_init", "storage_init", "work_mode", "code_before_a", "review_head", "package_impact", "project_map", "card", "agreements", "quality", "stages", "base_decisions", "answers", "dive", "levels", "events", "adr", "security", "reviewer", "runbook", "ask")
+CHECK_NAMES = ("request", "tests", "steps", "sensitive", "invisible", "agents", "conflicts", "impact", "worktree", "environment_init", "storage_init", "work_mode", "code_before_a", "review_head", "package_impact", "project_map", "card", "agreements", "quality", "stages", "base_decisions", "answers", "dive", "levels", "events", "adr", "security", "reviewer", "runbook", "essentials", "ask")
 
 # Флаги команды judge по порядку вопросов FACTS.
 JUDGE_FACTS = ("--elsewhere", "--access", "--refusal", "--tests", "--why")
