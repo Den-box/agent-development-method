@@ -83,7 +83,8 @@ Holdout готовит рецензент, не редактировавший �
 - `skills/business-analysis/` — бизнес-анализ и vision.
 - `skills/product-analysis/` — сценарии и состояния.
 - `skills/interface-design/` — `design.md` и проверка Figma.
-- `skills/system-analysis/` — требования, данные, контракты и НФТ.
+- `skills/system-analysis/` — требования, данные и контракты.
+- `skills/nfr/` — НФТ: 37 признаков качества, события, числа и рамки.
 - `skills/technical-design/` — проектирование изменения до кода.
 - `skills/plan-epic/` — планирование крупной работы.
 - `skills/run-task/` — исполнение задачи.
