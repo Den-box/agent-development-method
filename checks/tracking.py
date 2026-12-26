@@ -4,7 +4,7 @@ import shlex
 from datetime import date
 from pathlib import Path
 
-from checks_core import ABOUT, CARD_FIELDS, DOCUMENT_SECTIONS, LAYER_DOCUMENTS, QUESTION_IDS, SCALE_LAYERS, SECTIONS, SKILL_SECTIONS, card_value, conflict_cards, conflict_texts, impact_answers, layer_disabled, load_json, project_root, project_sections, section_mark, written
+from checks_core import ABOUT, CARD_FIELDS, DOCUMENT_SECTIONS, LAYER_DOCUMENTS, QUESTION_IDS, SCALE_LAYERS, SECTIONS, SKILL_SECTIONS, card_value, conflict_cards, conflict_texts, impact_answers, layer_disabled, load_json, project_root, project_sections, section_mark, section_name, written
 
 DIVE, FOUND, LEVELS, EVENTS, PARTS = "Погружение", "Найденные решения", "Уровни", "События", "Части"
 LOOK, KIND, RUN, JUDGE, RESEARCH, TOGETHER = "Посмотрел проект", "Таск или эпик", "Проверил запуском", "Оценил решения", "Ресерч", "Все части вместе"
@@ -56,6 +56,8 @@ def read_table(path, heading):
     lines = [line for line in section.group(1).splitlines() if line.startswith("|")]
     size = len(HEADERS[heading])
     rows = [[cell.strip() for cell in line.strip().strip("|").split("|")] for line in lines[2:]]
+    if heading == LEVELS:
+        rows = [[section_name(row[0]), *row[1:]] for row in rows]
     return [(row + ["—"] * size)[:size] for row in rows]
 
 
@@ -217,7 +219,7 @@ def mark(workspace, name, result=None, where=None, skip=None, need=None):
     taken = take_mark(workspace, name, result, where, skip, need)
     if taken:
         return taken
-    wanted = re.sub(r"^\d+\.\s*", "", one_line(name)).lower()
+    wanted = section_name(re.sub(r"^\d+\.\s*", "", one_line(name))).lower()
     for heading in (DIVE, LEVELS):
         rows = read_table(path, heading) or []
         row = next((row for row in rows if row[0].lower() == wanted), None)

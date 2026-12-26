@@ -13,7 +13,7 @@ sys.path.insert(0, str(METHOD / "checks"))
 sys.path.insert(0, str(METHOD / "scripts"))
 
 from card_fixture import filled_card, pass_ask
-from checks_core import ABOUT, AGREEMENT_FIELDS, CARD_FIELDS, EXCEPTIONS, SECTIONS, check_agreements, check_package_impact, check_project_map
+from checks_core import ABOUT, AGREEMENT_FIELDS, CARD_FIELDS, EXCEPTIONS, OLD_SECTIONS, SECTIONS, check_agreements, check_package_impact, check_project_map
 
 REQUEST = "Кнопка «Сохранить» не работает, почини"
 FILLED = filled_card()
@@ -251,6 +251,16 @@ class TaskLaunchTest(unittest.TestCase):
         (self.project / "AGENTS.md").write_text("| 5. План | есть | кто | как | есть |\n", encoding="utf-8")
         self.assertTrue(any("называется «Архитектура»" in error for error in check_project_map(self.project / "tasks" / "init")))
 
+    def test_records_with_old_names_are_read(self):
+        self.write_map(s4="частично, нет сроков")
+        agents = self.project / "AGENTS.md"
+        text = agents.read_text(encoding="utf-8")
+        for old, new in OLD_SECTIONS.items():
+            text = text.replace(f". {new} |", f". {old} |")
+        agents.write_text(text, encoding="utf-8")
+        self.assertEqual([], check_project_map(self.project / "tasks" / "init"))
+        self.assertIn(shown(4, "частично, нет сроков"), self.checks("map", self.project)[1])
+
     def write_map(self, documents="создан", **marks):
         self.project.mkdir(parents=True, exist_ok=True)
         names = ("business-analysis.md", "vision.md", "product.md", "design.md", "spec.md", "Контракт", "architecture.md")
@@ -266,7 +276,7 @@ class TaskLaunchTest(unittest.TestCase):
         self.assertEqual([str(number) for number in range(1, 12)], re.findall(r"(?m)^(\d+)\. ", output))
         self.assertIn("\n".join((shown(1, "открытый вопрос"), shown(2, "частично, нет сценариев"), shown(3, "не нужно, интерфейса нет"), shown(4, "есть"))), output)
         self.assertIn(shown(11, "НЕ ЗАПОЛНЕНО"), output)
-        self.assertIn("Чего не хватает: Бизнес-анализ, Продуктовая аналитика, Сопровождение\n", output)
+        self.assertIn("Чего не хватает: Бизнес, Продукт, Сопровождение\n", output)
 
     def test_missing_local_document_is_reported(self):
         self.write_map()
@@ -291,7 +301,7 @@ class TaskLaunchTest(unittest.TestCase):
         self.project.mkdir(parents=True)
         (self.project / "AGENTS.md").write_text("| 5. План | да | кто | как | есть |\n", encoding="utf-8")
         self.assertIn("Карты проекта ещё нет", self.checks("map", self.project)[1])
-        (self.project / "AGENTS.md").write_text("| 1. Бизнес-анализ | да | кто | как | есть |\n| 5. План | да | кто | как | есть |\n", encoding="utf-8")
+        (self.project / "AGENTS.md").write_text("| 1. Бизнес | да | кто | как | есть |\n| 5. План | да | кто | как | есть |\n", encoding="utf-8")
         output = self.checks("map", self.project)[1]
         self.assertIn(shown(1, "есть") + "\n", output)
         self.assertIn(shown(5, "НЕ ЗАПОЛНЕНО"), output)

@@ -11,7 +11,7 @@ METHOD = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(METHOD / "checks"))
 sys.path.insert(0, str(METHOD / "scripts"))
 
-from checks_core import ABOUT, CARD_FIELDS, SCALE_LAYERS, SECTIONS
+from checks_core import ABOUT, CARD_FIELDS, OLD_SECTIONS, SCALE_LAYERS, SECTIONS
 from tracking import DIVE, FACTS, HEADERS, LEVELS, STATUSES, TASK_DIVE, check_levels, layers_report, read_index, read_table, sections_for, table
 
 LINK = "https://docs.example.test/page"
@@ -107,7 +107,7 @@ class TrackingTest(unittest.TestCase):
         self.dive()
         self.answer(yes=(3,))
         self.ok("levels", self.task)
-        self.refuse("«Системная аналитика»: не записано, что нужно", "next", self.task, "--stage", "ask")
+        self.refuse("«Требования»: не записано, что нужно", "next", self.task, "--stage", "ask")
 
     def test_mark_without_place_is_a_guess(self):
         self.refuse("Без места отметка — догадка", "mark", self.task, "Посмотрел проект", "--result", "всё ясно")
@@ -157,8 +157,8 @@ class TrackingTest(unittest.TestCase):
         self.ok("levels", self.task)
         states = {row[0]: row[1] for row in read_table(self.task / "task.md", LEVELS)}
         self.assertEqual(list(SECTIONS), list(states))
-        self.assertEqual({"Бизнес-анализ", "Продуктовая аналитика", "Системная аналитика", "Код и ревью", "Сборка и тесты"}, {name for name, state in states.items() if state == "открыт"})
-        self.assertEqual({"Дизайн-макеты", "Архитектура"}, {name for name, state in states.items() if state == "не задевает"})
+        self.assertEqual({"Бизнес", "Продукт", "Требования", "Код и ревью", "Сборка и тесты"}, {name for name, state in states.items() if state == "открыт"})
+        self.assertEqual({"Экраны", "Архитектура"}, {name for name, state in states.items() if state == "не задевает"})
         self.assertEqual({"Стенд и приёмка", "Выкатка", "Наблюдение", "Сопровождение"}, {name for name, state in states.items() if state == "решить"})
 
     def test_small_bug_touches_code_and_tests_only(self):
@@ -177,16 +177,29 @@ class TrackingTest(unittest.TestCase):
         self.assertIn("одним коротким сообщением", output)
         self.assertEqual("анализ", read_index(self.project)[1][0]["Статус"])
 
+    def test_card_with_old_level_names_goes_on(self):
+        self.answer(yes=(3,))
+        self.ok("levels", self.task)
+        path = self.task / "task.md"
+        text = path.read_text(encoding="utf-8")
+        for old, new in OLD_SECTIONS.items():
+            text = text.replace(f"| {new} |", f"| {old} |")
+        path.write_text(text, encoding="utf-8")
+        self.assertEqual("открыт", self.state("Требования")[1])
+        self.ok("mark", self.task, "Системная аналитика", "--result", "правила записаны", "--where", "spec.md")
+        self.assertEqual("закрыт", self.state("Требования")[1])
+        self.assertNotIn("Системная аналитика", path.read_text(encoding="utf-8"))
+
     def test_levels_refuse_guessing_and_keep_work(self):
         self.refuse("нет ответа да/нет с доказательством на вопросы: 1, 2, 3, 4, 5, 6, 7, 8", "levels", self.task)
         self.answer(yes=(3,))
         self.ok("levels", self.task)
-        self.ok("mark", self.task, "Системная аналитика", "--result", "правила записаны", "--where", "spec.md")
+        self.ok("mark", self.task, "Требования", "--result", "правила записаны", "--where", "spec.md")
         self.answer(yes=(3, 5))
         output = self.run_command("next", self.task, "--stage", "ask")[1]
         self.assertIn("«Архитектура»: ответы на вопросы изменились", output)
         self.ok("levels", self.task)
-        self.assertEqual("закрыт", self.state("Системная аналитика")[1])
+        self.assertEqual("закрыт", self.state("Требования")[1])
         self.assertEqual("открыт", self.state("Архитектура")[1])
 
     def test_open_level_blocks_code(self):
@@ -195,7 +208,7 @@ class TrackingTest(unittest.TestCase):
         self.ok("levels", self.task)
         for name in ("Стенд и приёмка", "Выкатка", "Наблюдение", "Сопровождение"):
             self.ok("mark", self.task, name, "--skip", "не меняется")
-        self.read_layer("Системная аналитика")
+        self.read_layer("Требования")
         self.ok("mark", self.task, "Меняет функции", "--result", "ФТ-3. Отмена заказа")
         self.ok("mark", self.task, "ФТ-3 С1-С13", "--skip", "проверяется только уровень")
         self.assertIn("Напиши".lower(), self.ok("next", self.task, "--stage", "ask", "--who", "Саша").lower())
@@ -207,7 +220,7 @@ class TrackingTest(unittest.TestCase):
             text = re.sub(rf"(?m)^- {re.escape(field)}:.*$", f"- {field}: нет", text)
         card.write_text(text, encoding="utf-8")
         output = self.run_command("next", self.task, "--stage", "after-a")[1]
-        self.assertIn("«Системная аналитика» открыт: есть: ничего; нет: контракт ручки", output)
+        self.assertIn("«Требования» открыт: есть: ничего; нет: контракт ручки", output)
         self.assertIn("у «Решения человека» нет даты", output)
 
     # скилл слоя
@@ -226,7 +239,7 @@ class TrackingTest(unittest.TestCase):
     def test_layer_without_trace_stops_the_message(self):
         self.answer(yes=(4,))
         self.ok("levels", self.task)
-        name = "Системная аналитика"
+        name = "Требования"
         lack = lambda: next((error for error in check_levels(self.task, "ask") if f"«{name}»" in error), "")
         self.ok("mark", self.task, name, "--need", "контракт ручки", "--where", "Саша")
         self.assertIn("не видно, что в документе есть", lack())
@@ -250,7 +263,7 @@ class TrackingTest(unittest.TestCase):
         self.answer()
         self.assertNotIn("Скажи человеку сейчас", self.ok("levels", self.task))
 
-    def close(self, where, name="Системная аналитика"):
+    def close(self, where, name="Требования"):
         self.ok("mark", self.task, name, "--result", "отмена до передачи в доставку", "--where", where)
         return next((error for error in check_levels(self.task, "package") if f"«{name}»" in error), "")
 
@@ -360,10 +373,10 @@ class TrackingTest(unittest.TestCase):
         self.assertIn("☐ Проверил запуском", self.ok("tasks", self.project))
         self.answer(yes=(3,), task=part)
         self.ok("levels", part)
-        self.ok("mark", part, "Системная аналитика", "--result", "правила записаны", "--where", "spec.md")
+        self.ok("mark", part, "Требования", "--result", "правила записаны", "--where", "spec.md")
         output = self.ok("tasks", self.project)
         self.assertIn("Эпик: Отмена заказа — готово 0 из 3", output)
-        self.assertIn("☑ Системная аналитика: правила записаны", output)
+        self.assertIn("☑ Требования: правила записаны", output)
         self.assertIn("☐ Код и ревью", output)
         self.assertIn("2. Страница — в очереди, после части 1", output)
         self.assertNotIn("check", output)
@@ -377,16 +390,16 @@ class TrackingTest(unittest.TestCase):
         agents.write_text("## Карта проекта\n\n" + table(("Раздел", "Как у вас", "Кто", "Как узнаёт", "Пометка"), rows) + "\n\n## Дальше\n", encoding="utf-8")
         self.answer(yes=(3, 5))
         self.ok("levels", self.task)
-        self.ok("mark", self.task, "Системная аналитика", "--result", "правила отмены записаны", "--where", "spec.md")
+        self.ok("mark", self.task, "Требования", "--result", "правила отмены записаны", "--where", "spec.md")
         self.ok("mark", self.task, "Архитектура", "--result", "ключ в ссылке", "--where", "Саша, 2026-12-25")
-        self.ok("mark", self.task, "Продуктовая аналитика", "--result", "открытый вопрос: возврат", "--where", "conflicts.md, К-3")
+        self.ok("mark", self.task, "Продукт", "--result", "открытый вопрос: возврат", "--where", "conflicts.md, К-3")
         notes = "\n".join(on_stage(self.task, "package"))
-        self.assertIn("Системная аналитика: был «открытый вопрос», стало «частично, правила отмены записаны»", notes)
-        self.assertNotIn("Продуктовая аналитика", notes)
+        self.assertIn("Требования: был «открытый вопрос», стало «частично, правила отмены записаны»", notes)
+        self.assertNotIn("Продукт", notes)
         output = self.ok("map", self.project)
-        self.assertIn(f"4. Системная аналитика — {ABOUT[3]}: частично, правила отмены записаны", output)
+        self.assertIn(f"4. Требования — {ABOUT[3]}: частично, правила отмены записаны", output)
         self.assertIn(f"5. Архитектура — {ABOUT[4]}: есть", output)
-        self.assertIn(f"2. Продуктовая аналитика — {ABOUT[1]}: открытый вопрос", output)
+        self.assertIn(f"2. Продукт — {ABOUT[1]}: открытый вопрос", output)
         self.assertIn("## Дальше", agents.read_text(encoding="utf-8"))
 
     def test_old_index_and_old_card_are_upgraded(self):

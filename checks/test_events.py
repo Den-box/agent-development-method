@@ -33,7 +33,7 @@ class EventsTest(unittest.TestCase):
         for name in ("Стенд и приёмка", "Выкатка", "Наблюдение", "Сопровождение") if yes else ():
             self.ok("mark", self.task, name, "--skip", "не меняется")
         if yes:
-            self.read_layer("Системная аналитика")
+            self.read_layer("Требования")
 
     def project_knows(self):
         (self.project / "spec.md").write_text(
