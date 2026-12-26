@@ -798,7 +798,13 @@ def check_quality(workspace):
         if quality_skipped(workspace):
             return []
         return ["Нет nfr.md: пройди этап «Что система выдерживает» по skills/nfr/SKILL.md. Человек пропустил этап — нужна карточка «Пропущен этап подключения: качество» с решением «записать», его словами и датой"]
-    return result[0]
+    from onboarding import not_asked
+
+    return result[0] + [f"Вопрос {item} записан, а человеку не задан. Спроси сейчас; нет ответа — запиши «спросил, ждёт, ГГГГ-ММ-ДД»" for item in not_asked(project_root(workspace))]
+
+
+def reading_skipped(workspace):
+    return any(item["name"] == "чтение проекта" for item in load_json(Path(workspace) / "stages.json", []) if item.get("status") == "пропущен")
 
 
 def check_environment_init(workspace, repo=None):
@@ -811,6 +817,10 @@ def check_environment_init(workspace, repo=None):
         errors.append("Режим и согласие хранения должны быть записаны цитатами человека")
     if not mode.get("approved_by") or not mode.get("approved_at"):
         errors.append("У согласия нет автора или даты")
+    if reading_skipped(workspace):
+        return errors
+    if not (project_root(workspace) / "environment.md").is_file():
+        errors.append(f"Нет {project_root(workspace) / 'environment.md'} с командами, которые сработали")
     environment = load_json(workspace / "environment.json")
     if environment is None:
         errors.append("Нет environment.json с проверенными командами")
@@ -833,6 +843,21 @@ def check_environment_init(workspace, repo=None):
     return errors
 
 
+def check_records_pushed(project, remote):
+    """Записи лежат в своём git и дошли до хранилища: слова «сохранил» этого не доказывают."""
+    def git(*args):
+        result = subprocess.run(["git", "-C", str(project), *args], capture_output=True, encoding="utf-8", errors="replace")
+        return result.stdout.strip() if result.returncode == 0 else ""
+
+    top = git("rev-parse", "--show-toplevel")
+    if not top or Path(top).resolve() != Path(project).resolve():
+        return [f"У записей нет своего git: git init в {project}, закоммить и отправь в хранилище"]
+    head = git("rev-parse", "HEAD")
+    if not head or head not in git("ls-remote", remote):
+        return [f"Записи не отправлены в хранилище: git -C {project} push {remote} HEAD"]
+    return []
+
+
 def check_storage_init(workspace, repo=None):
     storage = load_json(workspace / "storage.json")
     if storage is None:
@@ -844,7 +869,7 @@ def check_storage_init(workspace, repo=None):
             result = subprocess.run(["git", "clone", "--no-checkout", storage["remote"], tmp], capture_output=True, encoding="utf-8", errors="replace")
             if result.returncode != 0:
                 return ["Пробный clone хранилища записей не прошёл"]
-        return []
+        return check_records_pushed(project_root(workspace), storage["remote"])
     quote = storage.get("decision") or storage.get("quote")
     if quote and storage.get("approved_by") and storage.get("approved_at"):
         return []
@@ -956,11 +981,14 @@ def run_checks(workspace, stage="package", repo=None, base=None, history=False, 
         checks["review_head"] = check_review_current(workspace, repo)
         checks["package_impact"] = check_package_impact(workspace)
     if stage == "init":
+        from onboarding import check_stages
+
         checks["environment_init"] = check_environment_init(workspace, repo)
         checks["storage_init"] = check_storage_init(workspace, repo)
         checks["project_map"] = check_project_map(workspace)
         checks["agreements"] = check_agreements(workspace)
         checks["quality"] = check_quality(workspace)
+        checks["stages"] = check_stages(workspace)
     allowed_skips = set(checks)
     unknown_skips = set(skip or []) - allowed_skips
     if unknown_skips:

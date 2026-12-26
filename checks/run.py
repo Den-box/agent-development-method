@@ -8,10 +8,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from checks_core import run_checks
+from onboarding import finish, show, skip
 from orchestrator import is_init, next_action, next_stage, project_map, record_holes, record_step, rules, start_task, stop_action
 from tracking import agree, change_status, early_part, epic, in_work, judge, levels, mark, task_list
 
-CHECK_NAMES = ("request", "tests", "steps", "sensitive", "invisible", "agents", "conflicts", "impact", "worktree", "environment_init", "storage_init", "work_mode", "code_before_a", "review_head", "package_impact", "project_map", "card", "agreements", "quality", "answers", "dive", "levels", "ask")
+CHECK_NAMES = ("request", "tests", "steps", "sensitive", "invisible", "agents", "conflicts", "impact", "worktree", "environment_init", "storage_init", "work_mode", "code_before_a", "review_head", "package_impact", "project_map", "card", "agreements", "quality", "stages", "answers", "dive", "levels", "ask")
 
 # Флаги команды judge по порядку вопросов FACTS.
 JUDGE_FACTS = ("--elsewhere", "--access", "--refusal", "--tests", "--why")
@@ -67,6 +68,12 @@ def main():
     common(next_parser)
     rules_parser = sub.add_parser("rules")
     rules_parser.add_argument("workspace", type=Path)
+    stage_parser = sub.add_parser("stage", help="этапы подключения: что сказать человеку, что пройдено, что пропущено")
+    stage_parser.add_argument("workspace", type=Path)
+    stage_parser.add_argument("--done", help="что узнал или сделал")
+    stage_parser.add_argument("--skip", help="слова человека, который отказался от этапа")
+    stage_parser.add_argument("--who", help="кто отказался")
+    stage_parser.add_argument("--until", help="когда вернуться, ГГГГ-ММ-ДД")
     map_parser = sub.add_parser("map")
     map_parser.add_argument("workspace", type=Path)
     holes = sub.add_parser("holes")
@@ -119,6 +126,14 @@ def main():
             action = next_action(args.workspace, "mark")
             if action:
                 print(action)
+            return 0
+        if args.command == "stage":
+            if not is_init(args.workspace) or not args.workspace.is_dir():
+                raise ValueError("этапы есть только у подключения: сначала checks/run.py start projects/<проект>/tasks/init/")
+            if args.skip is not None:
+                print(skip(args.workspace, args.skip, args.who, args.until))
+            else:
+                print(show(args.workspace) if args.done is None else finish(args.workspace, args.done))
             return 0
         if args.command == "status":
             change_status(args.workspace, args.status, args.who, args.next)

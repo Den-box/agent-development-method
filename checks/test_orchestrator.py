@@ -7,6 +7,7 @@ from pathlib import Path
 from check_test_tree import write_snapshot
 from card_fixture import filled_card, pass_ask
 from checks_core import SECTIONS
+from onboarding import STAGES
 from orchestrator import next_stage, record_holes, record_step, scaffold, summary
 
 
@@ -28,7 +29,9 @@ class OrchestratorTest(unittest.TestCase):
         }), encoding="utf-8")
         (self.workspace / "mode.json").write_text(json.dumps({"mode": "closed", "work_mode": "пачкой", "mode_quote": "закрытый режим", "storage_quote": "можно хранить записи", "approved_by": "owner", "approved_at": "2026-12-16"}, ensure_ascii=False), encoding="utf-8")
         (self.workspace / "environment.json").write_text(json.dumps({"commands": [{"name": "test", "command": "true", "expected_exit": 0}]}), encoding="utf-8")
-        (self.workspace / "storage.json").write_text(json.dumps({"remote": str(Path(self.temp.name) / "repo")}), encoding="utf-8")
+        (self.workspace / "storage.json").write_text(json.dumps({"decision": "на этом компьютере", "approved_by": "owner", "approved_at": "2026-12-16"}, ensure_ascii=False), encoding="utf-8")
+        (self.workspace / "environment.md").write_text("Тесты: true\n", encoding="utf-8")
+        (self.workspace / "stages.json").write_text(json.dumps([{"name": name, "status": "пройден"} for name in STAGES], ensure_ascii=False), encoding="utf-8")
         (self.workspace / "impact.json").write_text(json.dumps({
             "answers": [{"question": str(index), "answer": "no", "evidence": "baseline.md"} for index in range(1, 9)],
             "files": ["main.py"],

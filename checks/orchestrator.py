@@ -5,6 +5,7 @@ import subprocess
 from pathlib import Path
 
 from checks_core import AGREEMENT_FIELDS, SECTIONS, agreements, conflict_cards, conflict_texts, load_json, missing_documents, project_root, project_sections, quality_run, run_checks, section_mark, task_exceptions
+from onboarding import show, skipped
 from tracking import add_tables, epic_of, find_row, is_epic, new_card, next_mark, on_stage, one_line, row_title, set_row, small
 
 STAGES = ("init", "after-a", "after-e", "package")
@@ -127,24 +128,72 @@ def project_map(workspace):
     found = {number: columns for number, columns in project_sections(workspace).items() if columns[0] == f"{number}. {SECTIONS[number - 1]}"}
     if not found:
         return f"Карты проекта ещё нет: в {path} нет раздела «Карта проекта» с одиннадцатью разделами методики. Скажи об этом человеку и заполни карту по pipelines/init.md"
-    lines = ["Карта проекта:"]
+    lines = [
+        "Карта проекта — всё, что нужно продукту от идеи до сопровождения, и что из этого есть у вас.",
+        "Пометки: «есть»; «частично» — есть не всё; «открытый вопрос» — нет или не знаем; «не нужно» — и почему.",
+        "",
+    ]
     waiting = []
     missing = missing_documents(workspace)
     for number, name in enumerate(SECTIONS, 1):
         mark = section_mark(found[number])[0] if number in found else None
-        lines.append(f"{number}. {name} — {found[number][-1] if mark else 'НЕ ЗАПОЛНЕНО — проверь и поставь пометку'}" + (f". Файла {missing[number]} в папке проекта нет — проверь источник" if number in missing else ""))
+        lines.append(f"{number}. {name} — {ABOUT[number - 1]}: {found[number][-1] if mark else 'НЕ ЗАПОЛНЕНО — проверь и поставь пометку'}" + (f". Файла {missing[number]} в папке проекта нет — проверь источник" if number in missing else ""))
         if mark in {None, "открытый вопрос", "частично"}:
             waiting.append(name)
     lines.append(f"Чего не хватает: {', '.join(waiting)}" if waiting else "Открытых вопросов в разделах нет")
     quality = quality_run(workspace)
     if quality is None:
-        lines.append("Что система выдерживает: не проверяли")
+        lines += ["", "Что система выдерживает: не проверяли"]
     else:
-        lines += ["Что система выдерживает:", *quality[1][1:]]
+        lines += ["", "Что система выдерживает (8 групп, 37 признаков):", *quality[1]]
         if quality[0]:
             lines.append(f"Прогон по качеству не закончен, замечаний {len(quality[0])}: python3 skills/nfr/scripts/check_nfr.py {project_root(workspace) / 'nfr.md'}")
-    lines.append(f"Покажи человеку все строки, не сокращай. Пометка устарела — сначала поправь её в {path}, раздел «Карта проекта»")
+    lines += ["", *recorded(workspace)]
+    lines.append(f"Для тебя, человеку не показывай: покажи отчёт целиком, не сокращай и не пересказывай. Пометка устарела — сначала поправь её в {path}, раздел «Карта проекта»")
     return "\n".join(lines)
+
+
+# Зачем нужен каждый раздел: человек видит полный набор, а не только названия.
+ABOUT = (
+    "зачем продукт, для кого и какая польза", "кто и как им пользуется", "как это выглядит", "точные правила, данные и ответы системы",
+    "как устроено и почему именно так", "кто пишет и кто проверяет", "собирается ли всё вместе и что проверяется само",
+    "где и кто смотрит до выпуска", "порядок, откат и копия данных", "как узнаёте, что сломалось и есть ли польза",
+    "кто потом чинит ошибки, обновляет библиотеки и разбирает долги",
+)
+# Что человек найдёт в записях, его словами.
+RECORDS = {
+    "business-analysis.md": "зачем продукт, для кого и какая польза",
+    "vision.md": "цели и границы на одной странице",
+    "product.md": "кто пользуется и какие есть сценарии",
+    "design.md": "экраны и их состояния",
+    "spec.md": "правила, данные и что система должна выдерживать",
+    "contract.md": "что система принимает и что отвечает",
+    "architecture.md": "как всё устроено",
+    "testing.md": "что проверяют тесты и как их запускать",
+    "environment.md": "команды, которые точно работают",
+    "nfr.md": "ход проверки по 37 признакам",
+    "conflicts.md": "открытые вопросы",
+}
+
+
+def recorded(workspace):
+    """Что записано, что пропущено и какими словами это вызвать."""
+    project = project_root(workspace)
+    lines = [f"Что записано (папка {project}):"]
+    cards = [body for text in conflict_texts(project / "tasks" / "init") for _, body in conflict_cards(text)]
+    opened = sum(bool(re.search(r"(?m)^Статус:\s*открыт", body)) for body in cards)
+    for name, about in RECORDS.items():
+        if (project / name).is_file():
+            lines.append(f"- {name} — {about}" + (f", сейчас {opened}" if name == "conflicts.md" else ""))
+    absent = [about for name, about in RECORDS.items() if not (project / name).is_file()]
+    if absent:
+        lines += ["Ещё не записано:", *(f"- {about}" for about in absent)]
+    missed = skipped(project / "tasks" / "init")
+    if missed:
+        lines.append("Пропустили по решению человека: " + "; ".join(f"{item['name']} ({item['card']})" for item in missed))
+    lines += ["", "Как это вызвать — скажите агенту:", "- «покажи карту» — этот отчёт", "- «покажи открытые вопросы» — весь список", "- «покажи задачи» — что в работе и кого ждём"]
+    lines += [f"- «вернёмся к этапу: {item['name']}» — продолжить с пропущенного места" for item in missed]
+    return lines
 
 
 def command(name, workspace, stage=None, repo=None, base=None):
@@ -165,7 +214,9 @@ def next_action(workspace, done, repo=None, base=None):
     if is_init(workspace):
         if done == "init":
             task = Path(workspace).parent / "<задача>"
-            return f"Дальше обязательно: покажи «ты здесь». Каждая задача, даже мелкий баг, начинается с карточки:\npython3 checks/run.py start {task} --title '<название>' --request '<слова человека дословно>'"
+            return f"Дальше обязательно: покажи отчёт «вы здесь» — его печатает checks/run.py map. Каждая задача, даже мелкий баг, начинается с карточки:\npython3 checks/run.py start {task} --title '<название>' --request '<слова человека дословно>'"
+        if done == "start":
+            return "Дальше обязательно — этапы подключения по одному, эту команду повторяй после каждого:\n\n" + show(workspace)
         return "Дальше обязательно: заверши подключение по pipelines/init.md и проверь его:\n" + command("next", workspace, "init", repo)
     if done == "start":
         return "Дальше обязательно: прочитай открытые вопросы проекта. Человеку потом назови только те, что касаются этой задачи:\n" + command("holes", workspace)

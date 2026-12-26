@@ -285,6 +285,7 @@ class TrackingTest(unittest.TestCase):
         self.assertIn("check: Отмена с проверкой — анализ", self.ok("rules", self.project))
 
     def test_closed_level_changes_project_map(self):
+        from orchestrator import ABOUT
         from tracking import on_stage
 
         rows = [[f"{number}. {name}", "—", "—", "—", "есть" if number == 5 else "открытый вопрос"] for number, name in enumerate(SECTIONS, 1)]
@@ -299,9 +300,9 @@ class TrackingTest(unittest.TestCase):
         self.assertIn("Системная аналитика: был «открытый вопрос», стало «частично, правила отмены записаны»", notes)
         self.assertNotIn("Продуктовая аналитика", notes)
         output = self.ok("map", self.project)
-        self.assertIn("4. Системная аналитика — частично, правила отмены записаны", output)
-        self.assertIn("5. Архитектура — есть", output)
-        self.assertIn("2. Продуктовая аналитика — открытый вопрос", output)
+        self.assertIn(f"4. Системная аналитика — {ABOUT[3]}: частично, правила отмены записаны", output)
+        self.assertIn(f"5. Архитектура — {ABOUT[4]}: есть", output)
+        self.assertIn(f"2. Продуктовая аналитика — {ABOUT[1]}: открытый вопрос", output)
         self.assertIn("## Дальше", agents.read_text(encoding="utf-8"))
 
     def test_old_index_and_old_card_are_upgraded(self):

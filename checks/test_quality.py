@@ -14,6 +14,10 @@ def skipped(decision="записать, «пропустим», Саша, 2026-1
     return f"## К-1. Пропущен этап подключения: {stage}\n\nТип: дыра\nРешение: {decision}\n"
 
 
+# Вопрос записан и задан: у ответа есть дата.
+ASKED = "| В-1 | Что теряете, если пропал час данных? | Н-3 | спросил, ждёт, 2026-12-26 |"
+
+
 class QualityStageTest(unittest.TestCase):
     """Прогон по качеству при подключении либо сделан, либо пропущен словами человека."""
 
@@ -43,12 +47,17 @@ class QualityStageTest(unittest.TestCase):
             self.assertTrue(check_quality(self.init), text)
 
     def test_full_run_connects_and_is_shown_on_map(self):
-        self.write("nfr.md", journal())
+        self.write("nfr.md", journal(questions=ASKED))
         self.write("spec.md", spec())
         self.assertEqual([], check_quality(self.init))
         shown = project_map(self.project)
-        self.assertIn("- Надёжность — есть: с требованием 2 из 4", shown)
+        self.assertIn("- Надёжность: требования записаны по 2 из 2", shown)
         self.assertNotIn("не закончен", shown)
+
+    def test_question_must_reach_the_person(self):
+        self.write("nfr.md", journal())
+        self.write("spec.md", spec())
+        self.assertIn("Вопрос В-1 записан, а человеку не задан", check_quality(self.init)[0])
 
     def test_unfinished_run_is_not_a_skip(self):
         self.write("conflicts.md", skipped())

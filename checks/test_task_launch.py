@@ -14,9 +14,14 @@ sys.path.insert(0, str(METHOD / "scripts"))
 
 from card_fixture import filled_card, pass_ask
 from checks_core import AGREEMENT_FIELDS, CARD_FIELDS, EXCEPTIONS, SECTIONS, check_agreements, check_package_impact, check_project_map
+from orchestrator import ABOUT
 
 REQUEST = "Кнопка «Сохранить» не работает, почини"
 FILLED = filled_card()
+
+
+def shown(number, mark):
+    return f"{number}. {SECTIONS[number - 1]} — {ABOUT[number - 1]}: {mark}"
 
 
 class TaskLaunchTest(unittest.TestCase):
@@ -140,7 +145,7 @@ class TaskLaunchTest(unittest.TestCase):
         init = self.project / "tasks" / "init"
         code, output = self.checks("start", init)
         self.assertEqual(0, code, output)
-        self.assertIn("--stage init", output)
+        self.assertIn("Этап 1 из 8", output)
         self.assertFalse((init / "task.md").exists())
         self.assertFalse((self.project / "tasks" / "index.md").exists())
 
@@ -240,9 +245,7 @@ class TaskLaunchTest(unittest.TestCase):
         for path in ("METHOD.md", "templates/project-AGENTS.md", "skills/scale/assets/scale-record.md"):
             text = (METHOD / path).read_text(encoding="utf-8")
             self.assertEqual(numbered, [row for row in re.findall(r"(?m)^\| (\d+\. [^|]+?) \|", text)], path)
-        text = (METHOD / "skills" / "onboard-project" / "SKILL.md").read_text(encoding="utf-8")
-        shown = [number + name for number, name in re.findall(r"(?m)^> (\d+\. )\*\*([^*]+)\*\* — ", text)]
-        self.assertEqual(numbered, shown, "итог подключения")
+        self.assertEqual(len(SECTIONS), len(ABOUT), "у каждого раздела есть пояснение в отчёте")
 
     def test_old_section_name_is_reported(self):
         self.project.mkdir(parents=True)
@@ -262,8 +265,8 @@ class TaskLaunchTest(unittest.TestCase):
         code, output = self.checks("map", self.project)
         self.assertEqual(0, code)
         self.assertEqual([str(number) for number in range(1, 12)], re.findall(r"(?m)^(\d+)\. ", output))
-        self.assertIn("1. Бизнес-анализ — открытый вопрос\n2. Продуктовая аналитика — частично, нет сценариев\n3. Дизайн-макеты — не нужно, интерфейса нет\n4. Системная аналитика — есть", output)
-        self.assertIn("11. Сопровождение — НЕ ЗАПОЛНЕНО", output)
+        self.assertIn("\n".join((shown(1, "открытый вопрос"), shown(2, "частично, нет сценариев"), shown(3, "не нужно, интерфейса нет"), shown(4, "есть"))), output)
+        self.assertIn(shown(11, "НЕ ЗАПОЛНЕНО"), output)
         self.assertIn("Чего не хватает: Бизнес-анализ, Продуктовая аналитика, Сопровождение\n", output)
 
     def test_missing_local_document_is_reported(self):
@@ -275,7 +278,7 @@ class TaskLaunchTest(unittest.TestCase):
                 agents.write_text(text.replace("| business-analysis.md | источник |", f"| business-analysis.md | {place} |"), encoding="utf-8")
                 errors = [error for error in check_project_map(self.project / "tasks" / "init") if "записан созданным" in error]
                 self.assertEqual(missing, bool(errors), errors)
-                self.assertEqual(missing, "1. Бизнес-анализ — есть. Файла business-analysis.md в папке проекта нет" in self.checks("map", self.project)[1])
+                self.assertEqual(missing, shown(1, "есть. Файла business-analysis.md в папке проекта нет") in self.checks("map", self.project)[1])
         agents.write_text(text.replace("| business-analysis.md | источник |", "| business-analysis.md | business-analysis.md |"), encoding="utf-8")
         (self.project / "business-analysis.md").write_text("Цели.", encoding="utf-8")
         self.assertNotIn("Файла", self.checks("map", self.project)[1])
@@ -291,8 +294,8 @@ class TaskLaunchTest(unittest.TestCase):
         self.assertIn("Карты проекта ещё нет", self.checks("map", self.project)[1])
         (self.project / "AGENTS.md").write_text("| 1. Бизнес-анализ | да | кто | как | есть |\n| 5. План | да | кто | как | есть |\n", encoding="utf-8")
         output = self.checks("map", self.project)[1]
-        self.assertIn("1. Бизнес-анализ — есть\n", output)
-        self.assertIn("5. Архитектура — НЕ ЗАПОЛНЕНО", output)
+        self.assertIn(shown(1, "есть") + "\n", output)
+        self.assertIn(shown(5, "НЕ ЗАПОЛНЕНО"), output)
 
     def test_only_four_marks(self):
         self.assertEqual([], self.write_map(s1="Частично — нет метрик", s3="не нужно, интерфейса нет", s10="открытый вопрос"))

@@ -223,13 +223,14 @@ def check(text, spec, only=None):
         row = next((row for row in found.get(COVERAGE, []) if row and row[0] == number), None)
         kind, problems = (None, [f"Признак {number} «{name}» пропущен"]) if row is None else outcome(row[-1], f"Признак {number} «{name}»", needs, questions)
         errors += problems
-        groups.setdefault(group, []).append(kind)
-        if row and kind == "требование":
-            placed.update(NEED.findall(row[-1]))
+        ids = NEED.findall(row[-1]) if row and kind == "требование" else []
+        groups.setdefault(group, []).append((kind, ids))
+        placed.update(ids)
     errors += [f"{item}: не отнесено ни к одному признаку" for item in sorted(set(needs) - placed, key=order)]
     if not any(row and not empty(row[0]) for row in found.get(CONFLICTS, [])):
         errors.append("Споры требований не разобраны: назови их или напиши «нет» и почему")
-    return errors, summary_groups(groups) + summary_needs(needs.values())
+    states = {title: state(row) for title, row in needs.items()}
+    return errors, summary_groups(groups, states) + summary_needs(needs.values())
 
 
 def check_files(journal, only=None):
@@ -242,28 +243,36 @@ def blank_need(row):
     return len(row) > 2 and all(empty(cell) for cell in row[1:])
 
 
-def summary_groups(groups):
-    lines = ["Признаки по группам:"]
+def summary_groups(groups, states):
+    """По каждой группе: что записано и держится ли это сейчас. «Записано» без «держится» человек читает как «всё хорошо»."""
+    lines = []
     for group, kinds in groups.items():
-        need, ask, skip = (kinds.count(kind) for kind in ("требование", "вопрос", "не нужно"))
-        total = len(kinds)
-        if skip == total:
-            mark = "не нужно"
-        elif need + skip == total:
-            mark = "есть"
-        elif need + skip == 0:
-            mark = "открытый вопрос"
-        else:
-            mark = "частично"
-        lines.append(f"- {group} — {mark}: с требованием {need} из {total}, ждёт ответа {ask}, не нужно {skip}")
+        numbers = {item for _, ids in kinds for item in ids}
+        need, ask, skip = (sum(kind == name for kind, _ in kinds) for name in ("требование", "вопрос", "не нужно"))
+        if skip == len(kinds):
+            lines.append(f"- {group}: не нужно")
+            continue
+        held = [sum(states.get(item) == state for item in numbers) for state in range(3)]
+        line = f"- {group}: требования записаны по {need} из {len(kinds) - skip} нужных признаков"
+        if numbers:
+            line += f"; держится {held[0]}, не держится {held[1]}, не проверено {held[2]}"
+        if ask:
+            line += f"; ждёт ответа {ask}"
+        if len(kinds) - need - ask - skip:
+            line += f"; не разобрано {len(kinds) - need - ask - skip}"
+        lines.append(line)
     return lines
 
 
+def state(row):
+    """Номер состояния по порядку NOW; None, если колонка не заполнена."""
+    now = row[8].lower() if len(row) == len(NEED_FIELDS) else ""
+    return next((number for number, word in enumerate(NOW) if now.startswith(word)), None)
+
+
 def summary_needs(rows):
-    rows = list(rows)
-    now = [row[8].lower() for row in rows if len(row) == len(NEED_FIELDS)]
-    counts = [sum(value.startswith(kind) for value in now) for kind in NOW]
-    return [f"Требований {len(rows)}: выполнено {counts[0]}, не выполнено {counts[1]}, не проверено {counts[2]}"]
+    states = [state(row) for row in rows]
+    return [f"Всего требований {len(states)}: держится {states.count(0)}, не держится {states.count(1)}, не проверено {states.count(2)}"]
 
 
 def main(argv=None):

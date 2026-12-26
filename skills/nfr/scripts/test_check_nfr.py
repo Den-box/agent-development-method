@@ -46,9 +46,9 @@ class JournalTests(unittest.TestCase):
     def test_full_journal_passes_and_counts(self):
         errors, summary = c.check(journal(), spec())
         self.assertEqual([], errors)
-        self.assertIn("- Надёжность — есть: с требованием 2 из 4, ждёт ответа 0, не нужно 2", summary)
-        self.assertIn("- Безопасность (физическая) — не нужно: с требованием 0 из 5, ждёт ответа 0, не нужно 5", summary)
-        self.assertIn("Требований 3: выполнено 1, не выполнено 1, не проверено 1", summary)
+        self.assertIn("- Надёжность: требования записаны по 2 из 2 нужных признаков; держится 0, не держится 1, не проверено 1", summary)
+        self.assertIn("- Безопасность (физическая): не нужно", summary)
+        self.assertIn("Всего требований 3: держится 1, не держится 1, не проверено 1", summary)
 
     def test_empty_template_fails_everywhere(self):
         errors = c.check(*((SKILL / "assets" / name).read_text(encoding="utf-8") for name in ("nfr.md", "spec-quality.md")))[0]
@@ -79,10 +79,10 @@ class JournalTests(unittest.TestCase):
     def test_free_text_outcome_is_refused(self):
         self.assertProblem("не понят", signs={"21": "неприменимо"})
 
-    def test_question_makes_group_partial(self):
+    def test_question_is_counted_in_its_group(self):
         errors, summary = c.check(journal(signs={"15": "вопрос В-1"}), spec())
         self.assertEqual([], errors)
-        self.assertTrue(any(line.startswith("- Надёжность — частично") for line in summary))
+        self.assertTrue(any(line.startswith("- Надёжность") and "ждёт ответа 1" in line for line in summary))
 
     def test_unknown_references_fail(self):
         self.assertProblem("требования Н-9 нет", signs={"21": "Н-9"})
