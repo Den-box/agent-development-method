@@ -353,6 +353,30 @@ class TrackingTest(unittest.TestCase):
             self.ok("status", self.tasks / part, "отложено", "--next", "решил Саша, 2026-12-26")
         self.refuse("ни одна часть не готова", "mark", self.task, "Все части вместе", "--result", "прошёл", "--where", "протокол")
 
+    def test_canceled_epic_is_not_closed_and_not_hanging(self):
+        self.split()
+        self.agree()
+        self.ok("start", self.tasks / "check", "--epic", "cancel")
+        self.finish("check")
+        self.refuse("почему, кто и когда", "status", self.task, "отменена")
+        self.refuse("почему, кто и когда", "status", self.task, "отменена", "--next", "2026-12-26")
+        self.refuse("готовое не отменяют", "status", self.tasks / "check", "отменена", "--next", "не нужна, Саша, 2026-12-26")
+        self.ok("status", self.task, "отменена", "--next", "Ольга передумала, сказал Саша, 2026-12-26")
+        shown = self.ok("tasks", self.project)
+        self.assertIn("Эпик: Отмена заказа — отменён, Ольга передумала, сказал Саша, 2026-12-26", shown)
+        self.assertIn("2. Страница — отменена, Ольга передумала", shown)
+        self.assertNotIn("1. Отмена с проверкой — отменена", shown)
+
+    def test_canceled_part_does_not_hold_the_epic(self):
+        self.split()
+        self.agree()
+        self.ok("status", self.tasks / "check", "отменена", "--next", "есть готовая, Саша, 2026-12-26")
+        self.assertIn("опиралась на «Отмена с проверкой», а ту отменили", self.ok("start", self.tasks / "page", "--epic", "cancel"))
+        self.ok("start", self.tasks / "refund", "--epic", "cancel")
+        self.finish("page", "refund")
+        self.assertIn("готово 2 из 2, отменено 1", self.ok("tasks", self.project))
+        self.assertIn("Эпик закрыт", self.ok("mark", self.task, "Все части вместе", "--result", "прошёл путь", "--where", "протокол"))
+
     def test_epic_needs_look_and_at_least_two_parts(self):
         arguments = ("--done", "готово", "--together", "путь")
         self.refuse("сначала отметь «Посмотрел проект»", "epic", self.task, *arguments, "--part", "a: А", "--part", "b: Б")
