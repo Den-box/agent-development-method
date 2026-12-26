@@ -8,7 +8,7 @@ from pathlib import Path
 import check_nfr as c
 
 SKILL = Path(__file__).resolve().parents[1]
-FULL = "| ФТ-1. Запись на приём | С6 → Н-1; С8, С9 → Н-2 | С1–С5, С7, С10, С11 | С12 — полей ввода нет; С13 — внешних систем нет |"
+FULL = "| ФТ-1. Запись на приём | С6 → Н-1; С8, С9 → Н-2 | С1–С5, С7, С10, С11 → Н-3 | С12 — полей ввода нет; С13 — внешних систем нет |"
 NEEDS = [
     "| Н-1 | ФТ-1 | Если человек нажал дважды, то для него дублей не больше | 0 | 0 | доля операций с дублем, RMa-3 | предложение, подтвердила Анна, 2026-12-26 | тест двойной отправки | не выполнено: второй запрос создаёт вторую запись, app/visits.py:40 |",
     "| Н-2 | ФТ-1 | Если чужой меняет запись, то успешных попыток не больше | 0 | 0 | SIn-1 | закон, 152-ФЗ, ст. 19 | тест от чужого | выполнено: tests/test_rights.py |",
@@ -23,13 +23,13 @@ def spec(needs=NEEDS, limits=None):
     return re.sub(r"(?m)^\| Р-1 .*\n\| Р-2 .*$", lambda _: limits or "| Р-1 | Бюджет в месяц | 15 тыс. ₽ | Анна, 2026-12-26 |\n| Р-2 | Законы | 152-ФЗ | Анна, 2026-12-26 |", text)
 
 
-def journal(function=FULL, system="свойство: проверено, к системе не относится", signs=None,
+def journal(function=FULL, system="не нужно: к системе не относится, проверено", signs=None,
             questions="| В-1 | Что теряете, если пропал час данных? | Н-3 | ждёт |", conflicts="| нет | — | проверено 2026-12-26 |"):
     text = (SKILL / "assets" / "nfr.md").read_text(encoding="utf-8")
     text = re.sub(r"(?m)^\| <ФТ-1.*$", lambda _: function, text)
-    text = re.sub(r"(?m)^(\| С\d+ \|.*\|) <\.\.\.> \|$", lambda m: f"{m[1]} {system} |", text)
+    text = re.sub(r"(?m)^(\| С\d+ \|.*\|) открытый вопрос \|$", lambda m: f"{m[1]} {system} |", text)
     signs = {"14": "Н-1", "19": "Н-2", "17": "Н-3", **(signs or {})}
-    text = re.sub(r"(?m)^(\| (\d+) \|.*\|) <\.\.\.> \|$", lambda m: f"{m[1]} {signs.get(m[2], 'свойство: не нужен этой системе, проверено')} |", text)
+    text = re.sub(r"(?m)^(\| (\d+) \|.*\|) открытый вопрос \|$", lambda m: f"{m[1]} {signs.get(m[2], 'не нужно: этой системе не подходит, проверено')} |", text)
     text = re.sub(r"(?m)^\| В-1 \|.*$", lambda _: questions, text)
     return re.sub(r"(?m)^\| <Н-1 и Н-2.*$", lambda _: conflicts, text)
 
@@ -73,23 +73,40 @@ class JournalTests(unittest.TestCase):
         self.assertIn("Признак 21 «Подотчётность» пропущен", c.check(text, spec())[0])
 
     def test_decision_needs_person_and_date(self):
-        self.assertProblem("решение без человека", signs={"21": "решение: позже"})
-        self.assertEqual([], self.errors(signs={"21": "решение: Анна, 2026-12-26, журнал в этом выпуске не делаем"}))
+        self.assertProblem("решение без человека", signs={"21": "не нужно: решили позже"})
+        self.assertEqual([], self.errors(signs={"21": "не нужно: решила Анна, 2026-12-26, журнал в этом выпуске не делаем"}))
 
     def test_free_text_outcome_is_refused(self):
         self.assertProblem("не понят", signs={"21": "неприменимо"})
 
     def test_question_is_counted_in_its_group(self):
-        errors, summary = c.check(journal(signs={"15": "вопрос В-1"}), spec())
+        errors, summary = c.check(journal(signs={"15": "открытый вопрос В-1"}), spec())
         self.assertEqual([], errors)
         self.assertTrue(any(line.startswith("- Надёжность") and "ждёт ответа 1" in line for line in summary))
 
     def test_unknown_references_fail(self):
         self.assertProblem("требования Н-9 нет", signs={"21": "Н-9"})
-        self.assertProblem("вопроса В-9 нет", signs={"21": "вопрос В-9"})
+        self.assertProblem("вопроса В-9 нет", signs={"21": "открытый вопрос В-9"})
 
     def test_need_without_sign_fails(self):
-        self.assertProblem("Н-2: не отнесено", signs={"19": "свойство: проверено"})
+        self.assertProblem("Н-2: нет ссылки", signs={"19": "не нужно: проверено"})
+        self.assertProblem("Н-2: нет ссылки", only=["ФТ-1"], signs={"19": "открытый вопрос"})
+
+    def test_open_row_is_not_done(self):
+        self.assertProblem("ещё не разобран", signs={"21": "открытый вопрос"})
+        self.assertProblem("нет причины", signs={"21": "не нужно"})
+
+    def test_sign_can_have_general_and_own_need(self):
+        self.assertEqual([], self.errors(signs={"19": "Н-2, Н-3"}))
+
+    def test_shared_event_names_its_rule(self):
+        self.assertProblem("не назван номер требования", function=FULL.replace("С11 → Н-3", "С11"))
+
+    def test_need_stands_next_to_its_function(self):
+        written = spec()
+        self.assertLess(written.index("### ФТ-1."), written.index("| Н-1 |"))
+        moved = written.replace("## Функции\n", "").replace("### ФТ-1.", "## Запись\n\n### ФТ-1.")
+        self.assertEqual([], c.check(journal(), moved)[0], "важно место рядом с функцией, а не название раздела")
 
     def test_number_needs_real_source(self):
         self.assertProblem("источник числа", needs=[NEEDS[0].replace("предложение, подтвердила Анна, 2026-12-26", "обычно так делают"), *NEEDS[1:]])
@@ -116,7 +133,7 @@ class JournalTests(unittest.TestCase):
 
     def test_only_checks_named_function(self):
         second = FULL.replace("ФТ-1. Запись", "ФТ-11. Отмена").replace("С6 → Н-1; ", "")
-        text = journal(function=f"{FULL}\n{second}", system="<...>")
+        text = journal(function=f"{FULL}\n{second}", system="открытый вопрос")
         self.assertEqual([], c.check(text, spec(), ["ФТ-1"])[0])
         self.assertTrue(any("ФТ-11" in error and "С6" in error for error in c.check(text, spec(), ["ФТ-11"])[0]))
         self.assertTrue(any("нет в разделе" in error for error in c.check(text, spec(), ["ФТ-7"])[0]))

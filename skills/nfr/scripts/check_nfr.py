@@ -4,9 +4,9 @@
 Проверяет форму, а не смысл:
 - у каждой функции разложены все события С1–С13;
 - у каждого события системы и каждого из 37 признаков есть один итог;
-- у требования заполнены все поля, а число имеет источник;
+- требование описано один раз, в spec.md, заполнены все поля, а число имеет источник;
 - у каждого [?] есть вопрос, и каждый вопрос что-то закрывает;
-- «решение» и подтверждённое предложение называют человека и дату;
+- отказ от признака и подтверждённое предложение называют человека и дату;
 - ссылки на Н-N и В-N ведут на существующие строки.
 
 Использование:
@@ -20,7 +20,8 @@ from pathlib import Path
 
 TEMPLATE = Path(__file__).resolve().parents[1] / "assets" / "nfr.md"
 FUNCTIONS, SYSTEM, QUESTIONS, COVERAGE, CONFLICTS = "Функции", "Вся система", "Вопросы", "Полнота", "Споры требований"
-NEEDS, LIMITS = ("Качество: вся система", "Качество: функции"), "Рамки"
+SHARED_NEEDS, LIMITS = "Качество: вся система", "Рамки"
+OPEN = "открытый вопрос"
 FUNCTION_EVENTS = [f"С{number}" for number in range(1, 14)]
 NEED_FIELDS = ("ID", "Где", "Требование", "Цель", "Предел", "Чем мерить", "Откуда число", "Проверка", "Сейчас")
 NOW = ("выполнено:", "не выполнено:", "не проверено:")
@@ -42,9 +43,27 @@ def tables(text):
                 result[section] = rows[2:]
             section, rows = line[3:].strip(), []
         elif section and line.lstrip().startswith("|"):
-            cells = re.split(r"(?<!\\)\|", line.strip())[1:-1]
-            rows.append([cell.strip().strip("`").strip() for cell in cells])
+            rows.append(split_row(line))
     return result
+
+
+def need_rows(spec):
+    """Требования из spec.md, где бы они ни стояли: общие — в своём разделе, у функции — рядом с её описанием."""
+    rows, inside = [], False
+    for line in spec.splitlines():
+        if not line.lstrip().startswith("|"):
+            inside = False
+            continue
+        cells = split_row(line)
+        if "Откуда число" in cells:
+            inside = True
+        elif inside and not set("".join(cells)) <= set("-: ") and not all(empty(cell) for cell in cells[1:]):
+            rows.append(cells)
+    return rows
+
+
+def split_row(line):
+    return [cell.strip().strip("`").strip() for cell in re.split(r"(?<!\\)\|", line.strip())[1:-1]]
 
 
 def empty(value):
@@ -63,21 +82,22 @@ def outcome(value, where, needs, questions):
     if empty(value):
         return None, [f"{where}: нет итога"]
     low = value.lower()
-    if low.startswith("свойство:"):
-        return "не нужно", [] if value[9:].strip() else [f"{where}: у свойства не назван факт о системе"]
-    if low.startswith("решение:"):
-        if DATE.search(value) and len(value[8:].split(",")) >= 3:
-            return "не нужно", []
-        return "не нужно", [f"{where}: решение без человека, даты или сути. Нужно «решение: кто, ГГГГ-ММ-ДД, что решил»"]
-    if low.startswith("вопрос"):
+    if low.startswith("не нужно"):
+        reason = value[len("не нужно"):].strip(" ,.:;—–-")
+        if not reason:
+            return "не нужно", [f"{where}: у «не нужно» нет причины"]
+        if reason.lower().startswith("решил") and not (DATE.search(reason) and len(reason.split(",")) >= 3):
+            return "не нужно", [f"{where}: решение без человека, даты или сути. Пиши «не нужно: решил <кто>, ГГГГ-ММ-ДД, <что>»"]
+        return "не нужно", []
+    if low.startswith(OPEN):
         ids = QUESTION.findall(value)
         if not ids:
-            return "вопрос", [f"{where}: не назван номер вопроса В-N"]
+            return None, [f"{where}: ещё не разобран. Нужна ссылка Н-N, «не нужно: <почему>» или «{OPEN} В-N»"]
         return "вопрос", [f"{where}: вопроса {item} нет в разделе «{QUESTIONS}»" for item in ids if item not in questions]
     ids = NEED.findall(value)
     if ids:
         return "требование", [f"{where}: требования {item} нет в spec.md" for item in ids if item not in needs]
-    return None, [f"{where}: итог «{value}» не понят. Нужно Н-N, «свойство:», «решение:» или «вопрос В-N»"]
+    return None, [f"{where}: итог «{value}» не понят. Нужна ссылка Н-N, «не нужно: <почему>» или «{OPEN} В-N»"]
 
 
 def check_functions(rows, needs, only):
@@ -110,7 +130,7 @@ def check_functions(rows, needs, only):
         twice = [code for code in FUNCTION_EVENTS if code in parts[2] and (code in parts[0] or code in parts[1])]
         if twice:
             errors.append(f"{title}: {', '.join(twice)} и подходит, и не подходит")
-        for piece in filter(None, (part.strip() for part in gave.split(";"))):
+        for piece in filter(None, (part.strip() for part in f"{gave};{shared}".split(";"))):
             ids = NEED.findall(piece)
             if not ids:
                 errors.append(f"{title}: у «{piece}» не назван номер требования Н-N")
@@ -203,10 +223,10 @@ def template_rows(section, key, others):
 def check(text, spec, only=None):
     """Возвращает ошибки и строки итога."""
     found, written, errors = tables(text), tables(spec), []
-    sections = (FUNCTIONS, QUESTIONS) if only else (FUNCTIONS, SYSTEM, QUESTIONS, COVERAGE, CONFLICTS)
+    sections = (FUNCTIONS, QUESTIONS, COVERAGE) if only else (FUNCTIONS, SYSTEM, QUESTIONS, COVERAGE, CONFLICTS)
     errors += [f"nfr.md: нет раздела «{name}» с таблицей" for name in sections if name not in found]
-    errors += [f"spec.md: нет раздела «{name}» с таблицей" for name in (NEEDS if only else (*NEEDS, LIMITS)) if name not in written]
-    needs = by_id([row for name in NEEDS for row in written.get(name, []) if not blank_need(row)], NEED, errors, "Качество")
+    errors += [f"spec.md: нет раздела «{name}» с таблицей" for name in (() if only else (SHARED_NEEDS, LIMITS)) if name not in written]
+    needs = by_id(need_rows(spec), NEED, errors, "Качество")
     questions = by_id([row for row in found.get(QUESTIONS, []) if not all(empty(cell) for cell in row[1:])], QUESTION, errors, QUESTIONS)
     function_errors, used = check_functions(found.get(FUNCTIONS, []), needs, only)
     errors += function_errors
@@ -214,6 +234,8 @@ def check(text, spec, only=None):
     errors += need_errors
     errors += check_questions(questions, unknown, written.get(LIMITS, []), not only)
     if only:
+        placed = {item for row in found.get(COVERAGE, []) for item in NEED.findall(row[-1])}
+        errors += unplaced(used & set(needs), placed)
         return errors, summary_needs([needs[item] for item in sorted(used & set(needs), key=order)])
     for code, source, event in template_rows(SYSTEM, 0, (1, 2)):
         row = next((row for row in found.get(SYSTEM, []) if row and row[0].replace("C", "С") == code), None)
@@ -226,21 +248,21 @@ def check(text, spec, only=None):
         ids = NEED.findall(row[-1]) if row and kind == "требование" else []
         groups.setdefault(group, []).append((kind, ids))
         placed.update(ids)
-    errors += [f"{item}: не отнесено ни к одному признаку" for item in sorted(set(needs) - placed, key=order)]
+    errors += unplaced(set(needs), placed)
     if not any(row and not empty(row[0]) for row in found.get(CONFLICTS, [])):
         errors.append("Споры требований не разобраны: назови их или напиши «нет» и почему")
     states = {title: state(row) for title, row in needs.items()}
     return errors, summary_groups(groups, states) + summary_needs(needs.values())
 
 
+def unplaced(needs, placed):
+    return [f"{item}: нет ссылки ни у одного признака в разделе «{COVERAGE}»" for item in sorted(needs - placed, key=order)]
+
+
 def check_files(journal, only=None):
     journal = Path(journal)
     spec = journal.with_name("spec.md")
     return check(journal.read_text(encoding="utf-8"), spec.read_text(encoding="utf-8") if spec.is_file() else "", only)
-
-
-def blank_need(row):
-    return len(row) > 2 and all(empty(cell) for cell in row[1:])
 
 
 def summary_groups(groups, states):
