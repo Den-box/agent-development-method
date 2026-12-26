@@ -8,7 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from checks_core import run_checks
-from onboarding import STAGES as ONBOARDING_STAGES, back, finish, set_pace, show, skip, skip_all
+from onboarding import EVERY as ONBOARDING_STAGES, back, finish, set_pace, set_whole, show, skip, skip_all
 from size import report
 from orchestrator import is_init, next_action, next_stage, project_map, record_holes, record_step, rules, start_task, stop_action
 from tracking import agree, change_status, early_part, epic, in_work, judge, levels, mark, task_list
@@ -82,10 +82,11 @@ def main():
     stage_parser.add_argument("--done", help="что узнал или сделал")
     stage_parser.add_argument("--skip", help="слова человека, который отказался от этапа")
     stage_parser.add_argument("--pace", metavar="КАК", help="как человек решил идти: по шагам или всё подряд")
-    stage_parser.add_argument("--said", help="его слова об этом")
+    stage_parser.add_argument("--whole", action="store_true", help="человек просит разобрать весь проект подробно")
+    stage_parser.add_argument("--said", help="слова человека для --pace и --whole")
     stage_parser.add_argument("--which", metavar="ЭТАПЫ", help="какие этапы пропустить, через запятую; без него — текущий")
     stage_parser.add_argument("--skip-all", metavar="СЛОВА", help="слова человека, который хочет сразу к задаче: пропускает всё, что осталось")
-    stage_parser.add_argument("--back", metavar="ЭТАП", help="вернуться к пропущенному этапу")
+    stage_parser.add_argument("--back", metavar="ЭТАП", help="вернуться к этапу, пропущенному или пройденному")
     stage_parser.add_argument("--who", help="кто отказался")
     stage_parser.add_argument("--until", help="когда вернуться, ГГГГ-ММ-ДД")
     size_parser = sub.add_parser("size", help="размер проекта и его части, без чтения содержимого")
@@ -149,7 +150,9 @@ def main():
         if args.command == "stage":
             if not is_init(args.workspace) or not args.workspace.is_dir():
                 raise ValueError("этапы есть только у подключения: сначала checks/run.py start projects/<проект>/tasks/init/")
-            if args.pace:
+            if args.whole:
+                print(set_whole(args.workspace, args.said))
+            elif args.pace:
                 print(set_pace(args.workspace, args.pace, args.said))
             elif args.back:
                 print(back(args.workspace, args.back))

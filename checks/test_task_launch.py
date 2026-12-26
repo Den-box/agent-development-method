@@ -144,7 +144,7 @@ class TaskLaunchTest(unittest.TestCase):
         init = self.project / "tasks" / "init"
         code, output = self.checks("start", init)
         self.assertEqual(0, code, output)
-        self.assertIn("Этап 1 из 15", output)
+        self.assertIn("Шаг 1 из 5: пароли", output)
         self.assertFalse((init / "task.md").exists())
         self.assertFalse((self.project / "tasks" / "index.md").exists())
 

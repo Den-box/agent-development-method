@@ -1,5 +1,6 @@
 """Подключение по этапам: порядок, текст для человека и пропуск держит команда, а не память агента."""
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -11,7 +12,7 @@ METHOD = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(METHOD / "checks"), str(METHOD / "scripts")]
 
 from checks_core import check_environment_init, check_quality, check_records_pushed
-from onboarding import ASKING, LAYERS, LAYERS_TEMPLATE, NOT_DONE, STAGES, check_layers, check_stages, price, skipped, words_for
+from onboarding import ASKING, DEEP, EVERY, LAYERS, LAYERS_TEMPLATE, NOT_DONE, STAGES, STEPS, check_layers, check_stages, price, skipped, words_for
 from scan_secrets import labelled
 
 
@@ -36,43 +37,96 @@ class OnboardingTest(unittest.TestCase):
         return self.run_command("stage", "--skip", words, "--who", who, "--until", until)
 
     def test_every_stage_has_words_and_price(self):
-        self.assertEqual(set(STAGES), set(NOT_DONE))
-        for name in STAGES:
+        self.assertEqual(set(EVERY), set(NOT_DONE))
+        for name in EVERY:
             with self.subTest(stage=name):
                 self.assertTrue(price(name))
-                if name != "пароли":
+                if name not in ("пароли", "документы"):
                     self.assertRegex(words_for(name), "(?i)пропустить")
                 if name not in (*ASKING, "пароли"):
                     self.assertTrue(words_for(name).endswith("Делаем?"))
 
+    def test_person_sees_five_steps(self):
+        self.assertEqual({1, 2, 3, 4}, {number for number, _ in STAGES.values()})
+        start = (METHOD / "AGENTS.md").read_text(encoding="utf-8")
+        said = start.split("Пять коротких шагов:", 1)[1].split("Как идём?", 1)[0]
+        self.assertEqual(STEPS, len(re.findall(r"(?m)^> \d\. \*\*", said)))
+
+    def test_short_connection_does_not_read_layers_or_check_quality(self):
+        self.assertFalse({"сверка", "качество", *LAYERS} & set(STAGES))
+        self.walk()
+        output = self.run_command("stage")[1]
+        self.assertIn("Шаг 5 из 5: итог", output)
+        self.assertEqual([], check_stages(self.init))
+        self.assertEqual([], check_quality(self.init))
+
     def test_stages_go_one_by_one(self):
-        self.assertIn("Этап 1 из 15: пароли", self.run_command("stage")[1])
-        self.assertIn("Этап 2 из 15: осмотр", self.done("нашёл два файла")[1])
+        self.assertIn("Шаг 1 из 5: пароли", self.run_command("stage")[1])
+        self.assertIn("Шаг 2 из 5: осмотр", self.done("нашёл два файла")[1])
         self.assertIn("Это даст вам вот что", self.run_command("stage")[1])
 
-    def test_look_needs_environment_file_and_tells_time(self):
+    def test_look_needs_environment_file_then_asks_about_documents(self):
         self.done()
         code, output = self.done("прочитал")
         self.assertEqual(2, code)
         self.assertIn("environment.md", output)
         (self.project / "environment.md").write_text("pytest\n", encoding="utf-8")
         output = self.done("прочитал")[1]
-        self.assertIn("Этап 3 из 15: документы", output)
-        self.assertIn("На осмотр ушло меньше минуты вместе с ожиданием ответа", output)
+        self.assertIn("меньше минуты вместе с ожиданием ответа", output)
+        self.assertIn("Шаг 2 из 5: документы", output)
+        self.assertIn("Осмотрелся.", output)
+        self.assertIn("Есть ли они где-то ещё", output)
 
-    def to_layers(self):
+    def test_product_step_starts_with_real_case(self):
+        self.to_product()
+        output = self.run_command("stage")[1]
+        self.assertIn("Шаг 4 из 5: бизнес и продукт", output)
+        self.assertLess(output.index("Покажите один обычный случай"), output.index("Вот как я понял продукт"))
+        self.assertIn("product.md", self.done("рассказал")[1])
+        self.write("product.md")
+        self.assertIn("vision.md", self.done("рассказал")[1])
+        self.write("vision.md")
+        self.assertIn("Шаг 5 из 5: итог", self.done("записал")[1])
+
+    def to_questions(self):
         self.done()
         (self.project / "environment.md").write_text("pytest\n", encoding="utf-8")
         self.done("осмотрел")
         return self.done("прислал всё")[1]
 
+    def to_product(self):
+        self.to_questions()
+        for _ in range(sum(number == 3 for number, _ in STAGES.values())):
+            output = self.done("ответил")[1]
+        return output
+
+    def walk(self):
+        self.to_product()
+        self.write("product.md", "vision.md")
+        return self.done("записал")[1]
+
+    def to_layers(self):
+        self.walk()
+        return self.run_command("stage", "--whole", "--said", "разбери весь проект")[1]
+
+    def test_whole_project_is_read_only_when_person_asks(self):
+        self.assertEqual(2, self.run_command("stage", "--whole")[0])
+        output = self.to_layers()
+        self.assertIn("Подробный разбор, 1 из 8: бизнес", output)
+        self.assertIn("качество", check_stages(self.init)[0])
+        self.assertIn("Нет nfr.md", check_quality(self.init)[0])
+
+    def test_whole_project_from_the_start_goes_after_short_steps(self):
+        output = self.run_command("stage", "--whole", "--said", "всё подробно")[1]
+        self.assertIn("Шаг 1 из 5: пароли", output)
+        self.assertIn("Подробный разбор, 1 из 8: бизнес", self.walk())
+
     def test_all_layers_are_named_before_the_first(self):
         output = self.to_layers()
-        self.assertIn("Этап 4 из 15: бизнес", output)
         self.assertIn("Пройду проект по слоям", output)
         self.assertIn("сразу к задаче?", output)
         self.assertIn("Первый слой — бизнес", output)
-        self.write("business-analysis.md", "vision.md")
+        self.write("business-analysis.md")
         self.assertNotIn("Пройду проект по слоям", self.done("собрал")[1])
 
     def write(self, *names):
@@ -86,16 +140,17 @@ class OnboardingTest(unittest.TestCase):
 
     def test_layer_needs_document_card_or_reason(self):
         self.to_layers()
-        self.assertIn("vision.md", self.done("собрал")[1])
+        self.assertIn("business-analysis.md", self.done("собрал")[1])
         (self.project / "business-analysis.md").write_text("# Бизнес\n", encoding="utf-8")
         self.assertIn("пустой", self.done("собрал")[1])
-        self.write("business-analysis.md", "vision.md")
-        self.assertIn("Этап 5 из 15: продукт", self.done("собрал")[1])
+        self.write("business-analysis.md")
+        self.assertIn("2 из 8: продукт", self.done("собрал")[1])
+        self.assertIn("3 из 8: экраны", self.done("дополнил")[1])
         self.assertEqual(2, self.done("ничего нет")[0])
-        self.card(1, text="нет product.md: сценарии не описаны нигде")
-        self.assertIn("Этап 6 из 15: экраны", self.done("не нашёл нигде")[1])
         self.assertEqual(2, self.done("не нужно")[0])
-        self.assertIn("Этап 7 из 15: правила", self.done("не нужно: интерфейса нет")[1])
+        self.assertIn("4 из 8: правила", self.done("не нужно: интерфейса нет")[1])
+        self.card(1, text="нет spec.md: правила не описаны нигде")
+        self.assertIn("5 из 8: устройство", self.done("не нашёл нигде")[1])
 
     def layers(self, *rows, questions=(), source="product.md и маршруты main.py"):
         text = LAYERS_TEMPLATE.read_text(encoding="utf-8")
@@ -140,13 +195,17 @@ class OnboardingTest(unittest.TestCase):
         self.assertEqual("", self.layers(row, questions=[["К-1", "Час или полчаса?", "спросил, ждёт, 2026-12-26"]]))
 
     def test_skip_makes_card_and_tells_price(self):
-        self.done()
+        self.to_questions()
         code, output = self.skip("потом")
         self.assertEqual(0, code, output)
-        self.assertIn(price("осмотр"), output)
+        self.assertIn(price("команда и процесс"), output)
         card = (self.project / "conflicts.md").read_text(encoding="utf-8")
-        self.assertIn("## К-1. Пропущен этап подключения: осмотр", card)
+        self.assertIn("## К-1. Пропущен этап подключения: команда и процесс", card)
         self.assertIn(f"Решение: записать, «потом», Саша, {date.today().isoformat()}", card)
+
+    def test_skipped_look_does_not_need_commands(self):
+        self.done()
+        self.skip()
         self.assertNotIn("Нет команд", " ".join(check_environment_init(self.init)))
 
     def test_skip_is_decided_by_person(self):
@@ -155,12 +214,21 @@ class OnboardingTest(unittest.TestCase):
         self.assertEqual(2, self.skip(until="потом")[0])
         self.assertEqual([], skipped(self.init))
 
+    def test_look_and_documents_are_one_step_for_person(self):
+        self.done()
+        self.skip("потом")
+        self.assertEqual({"осмотр", "документы"}, {item["name"] for item in skipped(self.init)})
+        self.assertIn("Шаг 3 из 5: команда и процесс", self.run_command("stage")[1])
+
     def test_any_stage_can_be_skipped(self):
-        while "Все этапы" not in self.run_command("stage")[1]:
-            self.assertEqual(0, self.skip()[0])
-        self.assertEqual(set(STAGES), {item["name"] for item in skipped(self.init)})
-        self.assertEqual([], check_stages(self.init))
-        self.assertEqual([], check_quality(self.init))
+        for whole in (False, True):
+            if whole:
+                self.run_command("stage", "--whole", "--said", "разбери всё")
+            while "Все этапы" not in self.run_command("stage")[1]:
+                self.assertEqual(0, self.skip()[0])
+            self.assertEqual(set(EVERY if whole else STAGES), {item["name"] for item in skipped(self.init)})
+            self.assertEqual([], check_stages(self.init))
+            self.assertEqual([], check_quality(self.init))
 
     def test_several_stages_make_one_card_with_documents(self):
         self.to_layers()
@@ -170,14 +238,14 @@ class OnboardingTest(unittest.TestCase):
         self.assertEqual(1, card.count("## К-"))
         self.assertIn("Не собраны: design.md, testing.md", card)
         self.assertIn("- не собрал экраны: вид и тексты", output)
-        self.assertIn("Этап 4 из 15: бизнес", output)
+        self.assertIn("1 из 8: бизнес", output)
         self.assertEqual(2, self.run_command("stage", "--skip", "нет", "--which", "вкусы", "--who", "Саша", "--until", "2027-01-15")[0])
 
     def test_without_layers_there_is_nothing_to_cross_check(self):
         self.to_layers()
         self.run_command("stage", "--skip", "слои не надо", "--which", ", ".join(LAYERS), "--who", "Саша", "--until", "2027-01-15")
         self.assertIn("сверка", {item["name"] for item in skipped(self.init)})
-        self.assertIn("Этап 11 из 15: команда и процесс", self.run_command("stage")[1])
+        self.assertIn("8 из 8: качество", self.run_command("stage")[1])
 
     def test_pace_is_chosen_by_person(self):
         self.assertEqual(2, self.run_command("stage", "--pace", "всё подряд")[0])
@@ -187,11 +255,17 @@ class OnboardingTest(unittest.TestCase):
         self.assertIn("ответа не жди", output)
         self.assertNotIn("Делаем?", output)
         (self.project / "environment.md").write_text("pytest\n", encoding="utf-8")
-        self.assertIn("и дождись ответа", self.done("осмотрел")[1])  # вопросы о документах
-        output = self.done("всё прислал")[1]
+        self.assertIn("и дождись ответа", self.done("осмотрел")[1])  # вопрос о документах
+        self.assertIn("и дождись ответа", self.done("всё прислал")[1])  # вопрос о команде
+        self.run_command("stage", "--whole", "--said", "и разбери всё")
+        self.skip_named(*[name for name in STAGES if name not in ("пароли", "осмотр", "документы")])
+        output = self.run_command("stage")[1]
         self.assertIn("Пройду проект по слоям", output)
         self.assertNotIn("сразу к задаче?", output)
         self.assertNotIn("Делаем", output)
+
+    def skip_named(self, *names):
+        return self.run_command("stage", "--skip", "не надо", "--which", ", ".join(names), "--who", "Саша", "--until", "2027-01-15")
 
     def connect(self):
         repo = Path(self.temp.name) / "repo"
@@ -213,7 +287,7 @@ class OnboardingTest(unittest.TestCase):
         code, output = self.skip_all()
         self.assertEqual(0, code, output)
         self.assertIn("Хорошо, подключение пропускаем. Не сделано:", output)
-        for line in ("- пароли и личные данные не искал:", "- проект не читал: в каждой задаче буду разбираться заново", "- о правах не договорились: только читаю", "Какая задача?"):
+        for line in ("- пароли не искал: если они лежат в файлах, прочитаю их в работе;", "- проект не читал: в каждой задаче буду разбираться заново", "- стенд и прод не знаю: не трогаю их совсем;", "- о правах не договорились: только читаю", "- качество не проверял: в задаче проверю только то, что меняю.", "Какая задача?"):
             self.assertIn(line, output)
         self.assertEqual(1, (self.project / "conflicts.md").read_text(encoding="utf-8").count("## К-"))
         result = self.connect()
@@ -224,15 +298,15 @@ class OnboardingTest(unittest.TestCase):
         self.assertIn("Делаю сам: только читаю", result.stdout)
         self.assertIn("Никогда: применять найденные пароли", result.stdout)
         self.assertIn("Проект подключён, пропущено: пароли, осмотр", self.report())
-        self.assertIn("- не проверил, что система выдерживает:", self.report())
 
-    def test_straight_to_task_from_layers_keeps_what_is_done(self):
-        self.to_layers()
+    def test_straight_to_task_from_the_middle_keeps_what_is_done(self):
+        self.to_questions()
         (self.init / "environment.json").write_text('{"commands": [{"name": "test", "command": "true"}]}', encoding="utf-8")
         output = self.skip_all()[1]
         self.assertIn("Хорошо, остальное пропускаем", output)
-        self.assertNotIn("пароли и личные данные не искал", output)
-        self.assertIn("- не собрал сценарии:", output)
+        self.assertNotIn("пароли не искал", output)
+        self.assertNotIn("проект не читал", output)
+        self.assertIn("- о самом продукте не спросил:", output)
         result = self.connect()
         self.assertEqual(0, result.returncode, result.stdout)
         self.assertEqual(0, self.new_task()[1].returncode)
@@ -245,13 +319,18 @@ class OnboardingTest(unittest.TestCase):
 
     def test_return_to_one_stage_after_skipping_all(self):
         self.skip_all()
-        self.assertIn("Этап 5 из 15: продукт", self.run_command("stage", "--back", "продукт")[1])
-        self.write("product.md")
+        self.assertIn("Шаг 4 из 5: бизнес и продукт", self.run_command("stage", "--back", "бизнес и продукт")[1])
+        self.write("product.md", "vision.md")
         self.assertIn("Все этапы", self.done("собрал")[1])
         card = (self.project / "conflicts.md").read_text(encoding="utf-8")
-        self.assertIn("Этап «продукт» пройден", card)
+        self.assertIn("Этап «бизнес и продукт» пройден", card)
         self.assertIn("Статус: открыт", card)
-        self.assertNotIn("Проект подключён, пропущено: продукт", self.report())
+
+    def test_return_to_finished_stage(self):
+        self.walk()
+        self.assertIn("Шаг 2 из 5: осмотр", self.run_command("stage", "--back", "осмотр")[1])
+        self.assertIn("Все этапы", self.done("осмотрел снова")[1])
+        self.assertIn("--whole", self.run_command("stage", "--back", "качество")[1])
 
     def test_time_of_every_stage_is_recorded(self):
         self.done()
@@ -282,7 +361,7 @@ class OnboardingTest(unittest.TestCase):
             self.skip()
         opened = (self.project / "conflicts.md").read_text(encoding="utf-8").count("Статус: открыт")
         self.assertEqual(2, self.run_command("stage", "--back", "выкатка")[0])
-        self.assertIn("Этап 13 из 15: права", self.run_command("stage", "--back", "права")[1])
+        self.assertIn("Шаг 3 из 5: права", self.run_command("stage", "--back", "права")[1])
         self.assertIn("права", check_stages(self.init)[0])
         self.assertIn("Все этапы", self.done("договорились")[1])
         card = (self.project / "conflicts.md").read_text(encoding="utf-8").split(": права\n", 1)[1].split("\n## ", 1)[0]

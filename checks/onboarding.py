@@ -8,17 +8,26 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "nfr" / "scripts"))
 
 from check_nfr import DATE, QUESTIONS, empty, tables
-from checks_core import AGREEMENT_FIELDS, DOCUMENT_SECTIONS, SECTIONS, conflict_cards, conflict_texts, load_json, project_root
+from checks_core import AGREEMENT_FIELDS, DOCUMENT_SECTIONS, LATER, SECTIONS, conflict_cards, conflict_texts, load_json, project_root
 
 METHOD = Path(__file__).resolve().parents[1]
 INIT = METHOD / "pipelines" / "init.md"
 AGENTS_TEMPLATE = METHOD / "templates" / "project-AGENTS.md"
 LAYERS_TEMPLATE = METHOD / "skills" / "onboard-project" / "assets" / "layers.md"
-# Имя этапа → место в init.md, под которым лежит готовый текст для человека. Сами тексты и цена пропуска живут там.
+# Короткое подключение: этап → номер шага, который видит человек, и место в init.md с готовым текстом. Сами тексты и цена пропуска живут там.
 STAGES = {
-    "пароли": None,
-    "осмотр": "**Перед осмотром:**",
-    "документы": "### Блок 1.",
+    "пароли": (1, None),
+    "осмотр": (2, "**Перед осмотром:**"),
+    "документы": (2, "**После осмотра:**"),
+    "команда и процесс": (3, "### Команда и процесс"),
+    "где всё работает": (3, "### Где всё работает"),
+    "права": (3, "### Права"),
+    "где хранить записи": (3, "### Где хранить записи"),
+    "бизнес и продукт": (4, "### Бизнес и продукт"),
+}
+STEPS = 5
+# Подробный разбор: только по словам человека «разбери весь проект».
+DEEP = {
     "бизнес": "**Перед слоем «бизнес»:**",
     "продукт": "**Перед слоем «продукт»:**",
     "экраны": "**Перед слоем «экраны»:**",
@@ -26,13 +35,10 @@ STAGES = {
     "устройство": "**Перед слоем «устройство»:**",
     "тесты": "**Перед слоем «тесты»:**",
     "сверка": "### Сверка слоёв",
-    "команда и процесс": "### Блок 2.",
-    "где всё работает": "### Блок 3.",
-    "права": "### Блок 4.",
-    "где хранить записи": "### Блок 5.",
     "качество": "### Что система выдерживает",
 }
-OVERVIEW = "## 5. Прочитай проект по слоям"
+EVERY = (*STAGES, *DEEP)
+OVERVIEW, UNDERSTOOD = "## Подробный разбор: слои", "**Как понял продукт:**"
 # Слой → скилл, документы, которые он собирает, и столбец в сверке.
 LAYERS = {
     "бизнес": ("business-analysis", ("business-analysis.md", "vision.md"), "Бизнес"),
@@ -42,24 +48,28 @@ LAYERS = {
     "устройство": ("technical-design", ("architecture.md",), "Устройство и код"),
     "тесты": ("testing", ("testing.md",), "Тесты"),
 }
+# Что этап оставляет после себя: без этого он не пройден, а при пропуске названо в карточке.
+DOCUMENTS = {"бизнес и продукт": ("product.md", "vision.md"), **{name: documents for name, (_, documents, _) in LAYERS.items()}}
 CHAIN, ASKED = "От цели до тестов", "Вопросы человеку"
-# Записи stages.json, которые не этапы: когда начали и как человек решил идти.
-BEGIN, PACE = "начало", "как идём"
+# Записи stages.json, которые не этапы: когда начали, как человек решил идти и просил ли разобрать весь проект.
+BEGIN, PACE, WHOLE = "начало", "как идём", "подробный разбор"
 PACES = ("по шагам", "всё подряд")
 # Здесь ответ человека и есть работа: ждать его нужно всегда.
-ASKING = ("документы", "команда и процесс", "где всё работает", "права", "где хранить записи")
-READING = tuple(STAGES)[1:10]
+ASKING = ("документы", "команда и процесс", "где всё работает", "права", "где хранить записи", "бизнес и продукт")
 NOT_DONE = {
-    "пароли": "пароли и личные данные не искал", "осмотр": "проект не осматривал", "документы": "о других документах не спросил",
+    "пароли": "пароли не искал", "осмотр": "проект не читал", "документы": "о других документах не спросил",
+    "команда и процесс": "о команде и процессе не спросил", "где всё работает": "стенд и прод не знаю", "права": "о правах не договорились",
+    "где хранить записи": "место для записей не выбрали", "бизнес и продукт": "о самом продукте не спросил",
     "бизнес": "не собрал, зачем продукт и для кого", "продукт": "не собрал сценарии", "экраны": "не собрал экраны", "правила": "не собрал правила",
     "устройство": "не описал, как всё устроено", "тесты": "не разобрал, что проверяют тесты", "сверка": "не сверил слои между собой",
-    "команда и процесс": "о команде и процессе не спросил", "где всё работает": "про стенд и прод не спросил", "права": "о правах не договорились",
-    "где хранить записи": "место для записей не выбрали", "качество": "не проверил, что система выдерживает",
+    "качество": "качество не проверял",
 }
 SKIPPED, SKIPPED_MANY = "Пропущен этап подключения", "Пропущены этапы подключения"
 WORK = {
-    "пароли": "О нём человеку уже сказало знакомство, он ответил «да». Проверь пути из просьбы по шагу 0 и покажи находки. До этого не открывай ни одного файла проекта, даже README и AGENTS.md.",
-    "осмотр": "Получил «да» — шаги 1–3 из pipelines/init.md и файл environment.md.",
+    "пароли": "О нём человеку уже сказало знакомство, он ответил «да». Проверь пути из просьбы по шагу 1 из pipelines/init.md и покажи находки. До этого не открывай ни одного файла проекта, даже README и AGENTS.md.",
+    "осмотр": "Получил «да» — шаг 2 из pipelines/init.md: верхний уровень всех частей, сборка и тесты, какие есть документы, кто проверяет код (CODEOWNERS, CONTRIBUTING.md). Подробно код не читай. Сработавшие команды запиши в environment.md.",
+    "документы": "Прислал ссылку или путь — сначала поиск паролей, потом чтение, ссылка — в карту документов.",
+    "бизнес и продукт": "Ответил — запиши product.md и vision.md, по странице, только сказанное и найденное. Потом покажи, как понял, и дождись поправок:",
     "сверка": "Получил «да» — заполни layers.md по skills/onboard-project/assets/layers.md, на каждое расхождение заведи карточку и задай все вопросы одним сообщением: текст в pipelines/init.md, «Сверка слоёв».",
     "качество": "Получил «да» — работай по skills/nfr/SKILL.md, «Порядок для всей системы».",
     **{
@@ -77,18 +87,28 @@ def passed(workspace):
     return {item["name"]: item for item in load_json(path_of(workspace), [])}
 
 
+def deep(workspace):
+    """Просил ли человек разобрать весь проект."""
+    return WHOLE in passed(workspace)
+
+
+def route(workspace):
+    return [*STAGES, *(DEEP if deep(workspace) else ())]
+
+
 def current(workspace):
     found = passed(workspace)
-    return next((name for name in STAGES if name not in found), None)
+    return next((name for name in route(workspace) if name not in found), None)
 
 
 def words_for(name):
     """Готовый текст этапа: первая цитата под своим заголовком."""
-    return quote_under(STAGES[name]) if STAGES[name] else ""
+    marker = STAGES[name][1] if name in STAGES else DEEP[name]
+    return quote_under(marker) if marker else ""
 
 
 def quote_under(marker):
-    lines = INIT.read_text(encoding="utf-8").split(marker, 1)[1].splitlines()[1:]
+    lines = INIT.read_text(encoding="utf-8").split(f"\n{marker}", 1)[1].splitlines()[1:]
     start = next(index for index, line in enumerate(lines) if line.startswith(">"))
     quote = []
     for line in lines[start:]:
@@ -100,20 +120,18 @@ def quote_under(marker):
 
 def price(name):
     """Чем обойдётся пропуск: последняя колонка таблицы этапов."""
-    label = f"| {list(STAGES).index(name) + 1}. " if name in STAGES else f"| {name} "
-    row = next(line for line in INIT.read_text(encoding="utf-8").splitlines() if line.startswith(label))
+    row = next(line for line in INIT.read_text(encoding="utf-8").splitlines() if re.match(rf"\|\s*(?:\d+\.\s+)?{re.escape(name)}\s*\|", line, re.I))
     return row.strip().strip("|").split("|")[-1].strip()
 
 
 def not_done(names):
-    """Что не сделано и чем это обойдётся, по строке на пропуск. Чтение, пропущенное целиком, — одна строка."""
-    whole = set(READING) <= set(names)
+    """Что не сделано и чем это обойдётся, по строке на пропуск. Осмотр и документы человек видит одним шагом."""
     lines = []
-    for name in STAGES:
-        if name not in names or (whole and name in READING[1:]):
+    for name in EVERY:
+        if name not in names or (name == "документы" and "осмотр" in names):
             continue
-        said, cost = ("проект не читал", price("2–10 вместе")) if whole and name == READING[0] else (NOT_DONE[name], price(name))
-        lines.append(f"- {said}: {cost[0].lower()}{cost[1:]}")
+        cost = price(name)
+        lines.append(f"- {NOT_DONE[name]}: {cost[0].lower()}{cost[1:]}")
     return lines
 
 
@@ -142,6 +160,15 @@ def set_pace(workspace, chosen, said):
     return f"Идём: {chosen}.\n\n{show(workspace)}"
 
 
+def set_whole(workspace, said):
+    """Подробный разбор включает только человек: это долго и нужно не всем."""
+    if not (said or "").strip() or said.strip().startswith("<"):
+        raise ValueError("разобрать весь проект просит человек: нужны его слова в --said")
+    if not deep(workspace):
+        save(workspace, {"name": WHOLE, "status": "включён", "said": said.strip()})
+    return f"Подробный разбор включён.\n\n{show(workspace)}"
+
+
 def spent(item):
     """Сколько занял этап вместе с ожиданием ответа; отдельно ожидание не известно."""
     if not item.get("started") or not item.get("finished"):
@@ -158,28 +185,32 @@ def refusal(workspace, flag="--skip"):
     return again(workspace, f" {flag} '<его слова>' --who '<кто>' --until <ГГГГ-ММ-ДД, когда вернуться>")
 
 
+def title(name):
+    if name in STAGES:
+        return f"Шаг {STAGES[name][0]} из {STEPS}: {name}"
+    return f"Подробный разбор, {list(DEEP).index(name) + 1} из {len(DEEP)}: {name}"
+
+
 def show(workspace):
     name = current(workspace)
     if not name:
         items = load_json(path_of(workspace), [])
         took = spent({"started": items[0].get("finished"), "finished": items[-1].get("finished")}) if items else ""
-        return "Все этапы подключения пройдены или пропущены" + (f", прошло {took} вместе с ожиданием ответов" if took else "") + ". Дальше — шаги 7–9 из pipelines/init.md: карточки, AGENTS.md проекта, проверка и отчёт"
-    number = list(STAGES).index(name) + 1
-    lines = [f"Этап {number} из {len(STAGES)}: {name}"]
+        return f"Шаг {STEPS} из {STEPS}: итог. Все этапы пройдены или пропущены" + (f", прошло {took} вместе с ожиданием ответов" if took else "") + ". Дальше — шаг 5 из pipelines/init.md: карточки, AGENTS.md проекта, проверка и карта"
     waiting = pace(workspace) == PACES[0] or name in ASKING
+    lines = [title(name)]
     if name in LAYERS and not set(LAYERS) & set(passed(workspace)):
         lines += ["До первого слоя скажи человеку обо всех сразу" + (" и дождись ответа:" if waiting else ":"), "", spoken(quote_under(OVERVIEW), waiting), ""]
         if waiting:
             lines += ["Назвал, что пропустить:", refusal(workspace) + " --which '<экраны, тесты>'", "Потом — сам слой."]
     if words_for(name):
-        lines += [
-            "Скажи человеку, подставив своё вместо <…>" + (", и дождись ответа." if waiting else ". Идём всё подряд: ответа не жди, продолжай.") + " Что это даст и что этап можно пропустить — не выбрасывай:",
-            "", spoken(words_for(name), waiting), "",
-        ]
+        lines += ["Скажи человеку, подставив своё вместо <…>" + (", и дождись ответа:" if waiting else ". Идём всё подряд: ответа не жди, продолжай:"), "", spoken(words_for(name), waiting), ""]
     if name in WORK:
         lines.append(WORK[name] if waiting else re.sub(r"^Получил «да» — (.)", lambda match: match.group(1).upper(), WORK[name]))
+    if name == "бизнес и продукт":
+        lines += ["", quote_under(UNDERSTOOD), ""]
     lines += [
-        "Человек ответил и записи сделаны:" if waiting else "Записи сделаны:", again(workspace, " --done '<что узнал или сделал>'"),
+        "Человек ответил и записи сделаны:" if waiting else "Записи сделаны:", again(workspace, " --done '<что узнал или сделал, одной короткой фразой словами человека>'"),
         "Человек отказался от этапа:", refusal(workspace),
         "Хочет сразу к задаче, пропустив всё остальное:", refusal(workspace, "--skip-all"),
     ]
@@ -213,8 +244,6 @@ def finish(workspace, result):
     save(workspace, {"name": name, "status": "пройден", "result": result.strip(), "date": date.today().isoformat()})
     took = spent(load_json(path_of(workspace), [])[-1])
     note = f", {took} вместе с ожиданием ответа" if took else ""
-    if name == "осмотр" and took:
-        note += f". Скажи человеку: «На осмотр ушло {took} вместе с ожиданием ответа»"
     return f"Этап «{name}» записан{note}.\n\n{show(workspace)}"
 
 
@@ -223,8 +252,8 @@ def unfinished(workspace, name):
     project = project_root(workspace)
     if name == "осмотр" and not (project / "environment.md").is_file():
         return [f"нет {project / 'environment.md'} с командами, которые сработали"]
-    if name in LAYERS:
-        return [problem for document in LAYERS[name][1] if document != "Контракт" and (problem := uncollected(workspace, document))]
+    if name in DOCUMENTS:
+        return [problem for document in DOCUMENTS[name] if document != "Контракт" and (problem := uncollected(workspace, document))]
     if name == "сверка":
         return check_layers(workspace)
     if name == "качество":
@@ -290,19 +319,21 @@ def not_asked(project):
 
 def skip(workspace, words, who, until, names=None):
     """Пропуск одного или нескольких этапов: одна карточка со словами человека."""
-    left = [name for name in STAGES if name not in passed(workspace)]
+    left = [name for name in route(workspace) if name not in passed(workspace)]
     if not left:
         return show(workspace)
-    names = [name for name in STAGES if name in names] if names else left[:1]
+    names = [name for name in EVERY if name in names] if names else left[:1]
+    if "осмотр" in names and "документы" in left:
+        names = [name for name in left if name in {*names, "документы"}]  # для человека это один шаг
     if set(names) - set(left):
-        raise ValueError(f"уже пройдены или пропущены: {', '.join(name for name in names if name not in left)}")
+        raise ValueError(f"сейчас не пропустить, уже пройдены, пропущены или не начинались: {', '.join(name for name in names if name not in left)}")
     check_person(words, who, until)
     if "сверка" in left and not set(LAYERS) - set(names) - {item["name"] for item in skipped(workspace)}:
         names = [name for name in left if name in {*names, "сверка"}]  # сверять нечего
     today = date.today().isoformat()
     title = f"{SKIPPED}: {names[0]}" if len(names) == 1 else f"{SKIPPED_MANY}: {', '.join(names)}"
     cost = price(names[0]) if len(names) == 1 else "\n" + "\n".join(f"- {name}: {price(name)}" for name in names)
-    documents = [document for name in names if name in LAYERS for document in LAYERS[name][1]]
+    documents = [document for name in names for document in DOCUMENTS.get(name, ())]
     number = add_card(
         workspace, title, f"Чем обойдётся: {cost}\n\n" + (f"Не собраны: {', '.join(documents)}\n\n" if documents else ""),
         "критические данные" if "пароли" in names else "обычная", who, "вернуться к этапу", f"вернуться к этапу: {', '.join(names)}", until, f"записать, «{words.strip()}», {who}, {today}",
@@ -341,24 +372,26 @@ def add_card(workspace, title, about, weight, who, step, closing, until, decisio
 
 def skip_all(workspace, words, who, until):
     """Сразу к задаче: всё, что осталось, пропущено, записи готовы к проверке init."""
-    left = [name for name in STAGES if name not in passed(workspace)]
+    left = [name for name in route(workspace) if name not in passed(workspace)]
     if not left:
         return show(workspace)
     skip(workspace, words, who, until, left)
     project, today = project_root(workspace), date.today().isoformat()
     fresh = draft_agents(workspace, who, today)
     missed = [item["name"] for item in skipped(workspace)]
+    # Качество проверяют в подробном разборе: его не пропускали, но и не делали.
+    lost = not_done(missed if deep(workspace) else [*missed, "качество"])
     lines = [
         f"Пропущено всё, что осталось: {', '.join(left)}. Карточка одна.",
         f"{project / 'AGENTS.md'}: " + (
             "черновик создан. Впиши репозитории и всё, что человек уже ответил" if fresh
-            else "уже есть. Чего не узнал, пометь «открытый вопрос», у несобранных документов — «нет ответа»; права пропустили — «Делаю сам: только читаю»"
+            else "уже есть. Чего не узнал, пометь «открытый вопрос», у несобранных документов — «позже»; права пропустили — «Делаю сам: только читаю»"
         ) + ". Догадкой не заполняй.",
         "Записи закоммить и отправь в хранилище, если оно есть. Потом проверка, без неё задачу не завести:",
         f"python3 checks/run.py next {workspace} --stage init --repo <репозиторий>",
-        "Прошла — скажи человеку, весь список, и переходи к задаче. Отчёт не показывай:", "",
-        f"Хорошо, {'подключение' if len(missed) == len(STAGES) else 'остальное'} пропускаем. Не сделано:", "",
-        ";\n".join(not_done(missed)) + ".", "",
+        "Прошла — скажи человеку, весь список, и переходи к задаче. Карту не показывай:", "",
+        f"Хорошо, {'подключение' if set(STAGES) <= set(missed) else 'остальное'} пропускаем. Не сделано:", "",
+        ";\n".join(lost) + ".", "",
         "Записал это открытыми вопросами, вернёмся, когда скажете. Какая задача?",
     ]
     return "\n".join(lines)
@@ -388,6 +421,7 @@ def draft_agents(workspace, who, today):
         "Правила компании": "не названы, не спрашивал",
         "Согласовано": f"этап «права» пропущен, {who}, {today}",
     } if "права" in {item["name"] for item in skipped(workspace)} else {}
+    missed = {document for item in skipped(workspace) for document in DOCUMENTS.get(item["name"], ())}
     lines = []
     for line in AGENTS_TEMPLATE.read_text(encoding="utf-8").splitlines():
         cells = [cell.strip() for cell in line.strip().strip("|").split("|")] if line.startswith("|") else []
@@ -395,7 +429,8 @@ def draft_agents(workspace, who, today):
         field = next((name for name in AGREEMENT_FIELDS if line.startswith(f"- {name}:")), None)
         if cells and (cells[0] in DOCUMENT_SECTIONS or cells[0] in {"testing.md", "environment.md"}):
             name = "contract.md" if cells[0] == "Контракт" else cells[0]
-            line = f"| {cells[0]} | — | {'создан' if (project / name).is_file() else 'нет ответа'} | не проверялся | нет |"
+            status = "создан" if (project / name).is_file() else "нет ответа" if cells[0] in missed else LATER
+            line = f"| {cells[0]} | — | {status} | не проверялся | нет |"
         elif section:
             line = f"| {section.group(1)}. {SECTIONS[int(section.group(1)) - 1]} | не названо | не названо | не названо | открытый вопрос |"
         elif field and field in cautious:
@@ -412,14 +447,14 @@ def draft_agents(workspace, who, today):
 
 
 def back(workspace, name):
-    """Вернуться к пропущенному этапу: он снова становится текущим, карточка закроется, когда этап пройден."""
-    items = load_json(path_of(workspace), [])
-    if name not in {item["name"] for item in skipped(workspace)}:
-        names = ", ".join(item["name"] for item in skipped(workspace)) or "таких нет"
-        raise ValueError(f"этап «{name}» не пропускали. Пропущенные: {names}")
-    kept = [item for item in items if item["name"] != name]
+    """Вернуться к этапу, пропущенному или пройденному: он снова текущий, карточка пропуска закроется, когда этап пройден."""
+    if name not in EVERY:
+        raise ValueError(f"этапа «{name}» нет. Есть: {', '.join(EVERY)}")
+    if name not in passed(workspace):
+        raise ValueError(f"до этапа «{name}» ещё не дошли." + ("" if name in STAGES or deep(workspace) else f" Он входит в подробный разбор: {again(workspace)} --whole --said '<слова человека>'"))
+    items = [item for item in load_json(path_of(workspace), []) if item["name"] != name]
     now = datetime.now().isoformat(timespec="seconds")
-    write_items(workspace, [*kept, {"name": "возврат", "status": f"вернулись к этапу «{name}»", "finished": now}])
+    write_items(workspace, [*items, {"name": "возврат", "status": f"вернулись к этапу «{name}»", "finished": now}])
     return show(workspace)
 
 
@@ -447,5 +482,5 @@ def check_stages(workspace):
     name = current(workspace)
     if not name:
         return []
-    left = [item for item in STAGES if item not in passed(workspace)]
+    left = [item for item in route(workspace) if item not in passed(workspace)]
     return [f"Этапы не пройдены и не пропущены: {', '.join(left)}. Продолжи: {again(workspace)}"]

@@ -35,11 +35,20 @@ class QualityStageTest(unittest.TestCase):
     def write(self, name, text):
         (self.project / name).write_text(text, encoding="utf-8")
 
+    def whole(self):
+        """Качество проверяют только в подробном разборе."""
+        (self.init / "stages.json").write_text('[{"name": "подробный разбор", "status": "включён", "said": "разбери всё"}]', encoding="utf-8")
+
+    def test_short_connection_does_not_need_quality(self):
+        self.assertEqual([], check_quality(self.init))
+
     def test_forgotten_stage_stops_connection(self):
+        self.whole()
         self.assertIn("Нет nfr.md", check_quality(self.init)[0])
         self.assertIn("Что система выдерживает: не проверяли", project_map(self.project))
 
     def test_skip_needs_decision_and_date(self):
+        self.whole()
         self.write("conflicts.md", skipped())
         self.assertEqual([], check_quality(self.init))
         for text in (skipped(decision="записать"), skipped(decision="ожидается"), skipped(stage="документы")):

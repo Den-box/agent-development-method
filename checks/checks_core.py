@@ -59,6 +59,9 @@ ABOUT = (
     "кто потом чинит ошибки, обновляет библиотеки и разбирает долги",
 )
 MARKS = ("есть", "частично", "открытый вопрос", "не нужно")
+# Статусы документа. «Позже» — ещё не собирали: соберёт скилл слоя, когда слой заденет задача.
+LATER = "позже"
+DOCUMENT_STATUSES = ("создан", LATER, "дыра", "отключён", "нет ответа")
 # Какой раздел карты описывает документ: пометка «есть» не должна спорить с дырой в документе.
 DOCUMENT_SECTIONS = {
     "business-analysis.md": 1, "vision.md": 1, "product.md": 2, "design.md": 3, "spec.md": 4, "Контракт": 4, "architecture.md": 5,
@@ -773,11 +776,12 @@ def check_project_map(workspace):
             errors.append(f"В карте документов нет строки {document}")
             continue
         columns = [column.strip() for column in row.strip().strip("|").split("|")]
-        if len(columns) < 3 or columns[2] not in {"создан", "дыра", "отключён", "нет ответа"}:
-            errors.append(f"{document}: статус должен быть создан, дыра, отключён или нет ответа")
+        if len(columns) < 3 or columns[2] not in DOCUMENT_STATUSES:
+            errors.append(f"{document}: статус должен быть одним из: {', '.join(DOCUMENT_STATUSES)}")
             continue
+        if columns[2] in {"дыра", "нет ответа", LATER}:
+            open_sections[DOCUMENT_SECTIONS[document]] = (document, columns[2])
         if columns[2] in {"дыра", "нет ответа"}:
-            open_sections[DOCUMENT_SECTIONS[document]] = document
             matching = [body for heading, body in cards if document.lower() in (heading + body).lower()]
             if not matching:
                 errors.append(f"{document}: нужна карточка с именем документа в заголовке или тексте")
@@ -798,7 +802,7 @@ def check_project_map(workspace):
         elif mark == "не нужно" and not reason:
             errors.append(f"Раздел {number}. {name}: у «не нужно» напиши через запятую, почему")
         elif mark == "есть" and number in open_sections:
-            errors.append(f"Раздел {number}. {name}: пометка «есть», а {open_sections[number]} — дыра; поставь «частично» или «открытый вопрос»")
+            errors.append(f"Раздел {number}. {name}: пометка «есть», а у {open_sections[number][0]} статус «{open_sections[number][1]}»; поставь «частично» или «открытый вопрос»")
     return errors
 
 
@@ -825,7 +829,10 @@ def quality_skipped(workspace):
 def check_quality(workspace):
     result = quality_run(workspace)
     if result is None:
-        if quality_skipped(workspace):
+        from onboarding import deep
+
+        # В коротком подключении качество не проверяют: это часть подробного разбора.
+        if not deep(workspace) or quality_skipped(workspace):
             return []
         return ["Нет nfr.md: пройди этап «Что система выдерживает» по skills/nfr/SKILL.md. Человек пропустил этап — нужна карточка «Пропущен этап подключения: качество» с решением «записать», его словами и датой"]
     from onboarding import not_asked
