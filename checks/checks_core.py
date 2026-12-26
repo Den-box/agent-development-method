@@ -852,6 +852,10 @@ def check_records_pushed(project, remote):
     top = git("rev-parse", "--show-toplevel")
     if not top or Path(top).resolve() != Path(project).resolve():
         return [f"У записей нет своего git: git init в {project}, закоммить и отправь в хранилище"]
+    # Папку задач меняет сама проверка, поэтому сверяем только документы проекта.
+    changed = git("status", "--porcelain", "--", ".", ":!tasks")
+    if changed:
+        return [f"Записи изменены, но не закоммичены: {', '.join(line.split()[-1] for line in changed.splitlines())}. Закоммить и отправь в хранилище"]
     head = git("rev-parse", "HEAD")
     if not head or head not in git("ls-remote", remote):
         return [f"Записи не отправлены в хранилище: git -C {project} push {remote} HEAD"]

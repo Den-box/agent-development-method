@@ -95,6 +95,7 @@ def finish(workspace, result):
     problems = unfinished(workspace, name)
     if problems:
         raise ValueError(f"этап «{name}» ещё не закончен: " + "; ".join(problems))
+    close_card(workspace, name)
     save(workspace, {"name": name, "status": "пройден", "result": result.strip(), "date": date.today().isoformat()})
     return f"Этап «{name}» записан.\n\n{show(workspace)}"
 
@@ -146,6 +147,29 @@ def skip(workspace, words, who, until):
     path.write_text(text, encoding="utf-8")
     save(workspace, {"name": name, "status": "пропущен", "result": words.strip(), "who": who, "date": today, "card": f"К-{number}"})
     return f"Этап «{name}» пропущен, карточка К-{number} заведена. Скажи человеку одной фразой, чем это обойдётся: {price(name)}. Не уговаривай.\n\n{show(workspace)}"
+
+
+def back(workspace, name):
+    """Вернуться к пропущенному этапу: он снова становится текущим, карточка закроется, когда этап пройден."""
+    items = load_json(path_of(workspace), [])
+    if name not in {item["name"] for item in skipped(workspace)}:
+        names = ", ".join(item["name"] for item in skipped(workspace)) or "таких нет"
+        raise ValueError(f"этап «{name}» не пропускали. Пропущенные: {names}")
+    kept = [item for item in items if item["name"] != name]
+    path_of(workspace).write_text(json.dumps(kept, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return show(workspace)
+
+
+def close_card(workspace, name):
+    """Этап прошли после пропуска: его открытый вопрос закрыт."""
+    path = project_root(workspace) / "conflicts.md"
+    text = path.read_text(encoding="utf-8") if path.is_file() else ""
+    for heading, body in conflict_cards(text):
+        if heading.endswith(f"{SKIPPED}: {name}") and re.search(r"(?m)^Статус:\s*открыт", body):
+            closed = re.sub(r"(?m)^Статус:.*$", "Статус: разрешён", body, count=1)
+            closed = re.sub(r"(?m)^(Решение:.*)$", rf"\1. Этап пройден {date.today().isoformat()}", closed, count=1)
+            path.write_text(text.replace(body, closed, 1), encoding="utf-8")
+            return
 
 
 def skipped(workspace):

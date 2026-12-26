@@ -93,6 +93,19 @@ class OnboardingTest(unittest.TestCase):
         self.assertIn("не отправлены", check_records_pushed(self.project, str(store))[0])
         subprocess.run([*git, "push", "-q", str(store), "HEAD:main"], check=True)
         self.assertEqual([], check_records_pushed(self.project, str(store)))
+        (self.project / "spec.md").write_text("новое", encoding="utf-8")
+        self.assertIn("не закоммичены: spec.md", check_records_pushed(self.project, str(store))[0])
+
+    def test_return_to_skipped_stage_closes_its_card(self):
+        for _ in STAGES:
+            self.skip()
+        self.assertEqual(2, self.run_command("stage", "--back", "выкатка")[0])
+        self.assertIn("Этап 6 из 8: права", self.run_command("stage", "--back", "права")[1])
+        self.assertIn("права", check_stages(self.init)[0])
+        self.assertIn("Все этапы", self.done("договорились")[1])
+        card = (self.project / "conflicts.md").read_text(encoding="utf-8").split(": права\n", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("Статус: разрешён", card)
+        self.assertEqual(7, (self.project / "conflicts.md").read_text(encoding="utf-8").count("Статус: открыт"))
 
     def test_scanner_sees_login_with_slash(self):
         for line in ("SSH: deploy / aB3dE5gH7j", "Вход: admin / qwerty12345", "пароль: s3cret99"):
