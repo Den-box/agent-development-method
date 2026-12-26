@@ -11,10 +11,10 @@ sys.path.insert(0, str(METHOD / "checks"))
 sys.path.insert(0, str(METHOD / "scripts"))
 
 from checks_core import check_request
-from events import check_events, known, questions
+from events import RECORD, check_events, known, questions
 from orchestrator import next_action
 import test_tracking
-from tracking import EVENTS, read_table
+from tracking import EVENTS, HEADERS, read_table
 
 NEED = "| {} | {} | Если {}, то ошибок не больше | 0 | 0 | доля | закон, 152-ФЗ | тест | не проверено: теста нет |\n"
 HEAD = "| ID | Где | Если… с чем, то для кого — что | Цель | Предел | Чем мерить | Откуда число | Проверка | Сейчас |\n|---|---|---|---|---|---|---|---|---|\n"
@@ -48,6 +48,11 @@ class EventsTest(unittest.TestCase):
 
     def test_questions_come_from_the_skill(self):
         self.assertEqual([f"С{number}" for number in range(1, 14)], list(questions()))
+
+    def test_card_template_has_the_same_table(self):
+        template = (METHOD / "templates" / "task.md").read_text(encoding="utf-8")
+        self.assertIn("| " + " | ".join(HEADERS[EVENTS]) + " |", template)
+        self.assertIn(f"\n- {RECORD}: <", template)
 
     def test_project_decisions_are_reused(self):
         self.project_knows()
