@@ -13,8 +13,7 @@ sys.path.insert(0, str(METHOD / "checks"))
 sys.path.insert(0, str(METHOD / "scripts"))
 
 from card_fixture import filled_card, pass_ask
-from checks_core import AGREEMENT_FIELDS, CARD_FIELDS, EXCEPTIONS, SECTIONS, check_agreements, check_package_impact, check_project_map
-from orchestrator import ABOUT
+from checks_core import ABOUT, AGREEMENT_FIELDS, CARD_FIELDS, EXCEPTIONS, SECTIONS, check_agreements, check_package_impact, check_project_map
 
 REQUEST = "Кнопка «Сохранить» не работает, почини"
 FILLED = filled_card()

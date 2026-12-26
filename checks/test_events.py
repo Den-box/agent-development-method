@@ -22,7 +22,7 @@ HEAD = "| ID | Где | Если… с чем, то для кого — что |
 
 class EventsTest(unittest.TestCase):
     # Берём готовую сцену трекинга, но не наследуем её: иначе её тесты прошли бы дважды.
-    for name in ("setUp", "tearDown", "run_command", "ok", "refuse", "answer", "dive", "state"):
+    for name in ("setUp", "tearDown", "run_command", "ok", "refuse", "answer", "dive", "state", "read_layer"):
         locals()[name] = getattr(test_tracking.TrackingTest, name)
 
     def ready(self, yes=(4,)):
@@ -33,7 +33,7 @@ class EventsTest(unittest.TestCase):
         for name in ("Стенд и приёмка", "Выкатка", "Наблюдение", "Сопровождение") if yes else ():
             self.ok("mark", self.task, name, "--skip", "не меняется")
         if yes:
-            self.ok("mark", self.task, "Системная аналитика", "--need", "контракт ручки")
+            self.read_layer("Системная аналитика")
 
     def project_knows(self):
         (self.project / "spec.md").write_text(

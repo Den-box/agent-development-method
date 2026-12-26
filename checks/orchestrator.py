@@ -4,10 +4,10 @@ import shlex
 import subprocess
 from pathlib import Path
 
-from checks_core import AGREEMENT_FIELDS, SECTIONS, agreements, conflict_cards, conflict_texts, load_json, missing_documents, project_root, project_sections, quality_run, run_checks, section_mark, task_exceptions
+from checks_core import ABOUT, AGREEMENT_FIELDS, SECTIONS, agreements, conflict_cards, conflict_texts, load_json, missing_documents, project_root, project_sections, quality_run, run_checks, section_mark, task_exceptions
 from events import ask_to_record, show as show_events
 from onboarding import show, skipped
-from tracking import add_tables, epic_of, find_row, is_epic, new_card, next_mark, on_stage, one_line, row_title, set_row, small
+from tracking import add_tables, epic_of, find_row, is_epic, layers_report, new_card, next_mark, on_stage, one_line, row_title, set_row, small
 
 STAGES = ("init", "after-a", "after-e", "package")
 ASK = "ask"
@@ -154,13 +154,6 @@ def project_map(workspace):
     return "\n".join(lines)
 
 
-# Зачем нужен каждый раздел: человек видит полный набор, а не только названия.
-ABOUT = (
-    "зачем продукт, для кого и какая польза", "кто и как им пользуется", "как это выглядит", "точные правила, данные и ответы системы",
-    "как устроено и почему именно так", "кто пишет и кто проверяет", "собирается ли всё вместе и что проверяется само",
-    "где и кто смотрит до выпуска", "порядок, откат и копия данных", "как узнаёте, что сломалось и есть ли польза",
-    "кто потом чинит ошибки, обновляет библиотеки и разбирает долги",
-)
 # Что человек найдёт в записях, его словами.
 RECORDS = {
     "business-analysis.md": "зачем продукт, для кого и какая польза",
@@ -270,6 +263,7 @@ def next_stage(workspace, stage, repo=None, base=None, skip=None, attempt=1, app
     write_json(evidence, {name: value for name, value in result.items() if name != "notes"})
     result["notes"] += on_stage(workspace, stage, who)
     if stage == ASK:
+        result["notes"] += layers_report(workspace)
         return result
     steps_path = workspace / "steps.json"
     steps = json.loads(steps_path.read_text(encoding="utf-8"))

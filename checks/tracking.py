@@ -4,7 +4,7 @@ import shlex
 from datetime import date
 from pathlib import Path
 
-from checks_core import CARD_FIELDS, DOCUMENT_SECTIONS, LAYER_DOCUMENTS, QUESTION_IDS, SCALE_LAYERS, SECTIONS, SKILL_SECTIONS, card_value, conflict_cards, conflict_texts, impact_answers, layer_disabled, load_json, project_root, project_sections, section_mark, written
+from checks_core import ABOUT, CARD_FIELDS, DOCUMENT_SECTIONS, LAYER_DOCUMENTS, QUESTION_IDS, SCALE_LAYERS, SECTIONS, SKILL_SECTIONS, card_value, conflict_cards, conflict_texts, impact_answers, layer_disabled, load_json, project_root, project_sections, section_mark, written
 
 DIVE, FOUND, LEVELS, EVENTS, PARTS = "Погружение", "Найденные решения", "Уровни", "События", "Части"
 LOOK, KIND, RUN, JUDGE, RESEARCH, TOGETHER = "Посмотрел проект", "Таск или эпик", "Проверил запуском", "Оценил решения", "Ресерч", "Все части вместе"
@@ -23,6 +23,8 @@ TODO, DONE, NOT_NEEDED = "не начато", "готово", "не нужен"
 DECIDE, OPEN, CLOSED, UNTOUCHED = "решить", "открыт", "закрыт", "не задевает"
 SKIPPED_BY_ANSWERS = "на связанные вопросы ответ «нет»"
 CODE, TESTS = SECTIONS[5], SECTIONS[6]
+# Что скилл слоя рассказал о документе: по этим трём словам человек видит полную картину задетой части.
+FOUND_IN_DOCUMENT = "есть: <что записано>; нет: <чего не хватает для этой задачи>; спросить: <вопрос или «нечего»>"
 DEFAULT_NEEDS = {CODE: "изменение по критериям и независимое ревью", TESTS: "проверка на каждый критерий"}
 STATUSES = (
     "в очереди", "отложено", "анализ", "ждёт ответа", "ждёт «да»", "разработка", "у разработчика", "MR открыт", "слита",
@@ -229,7 +231,7 @@ def mark(workspace, name, result=None, where=None, skip=None, need=None):
     if heading == DIVE:
         mark_dive(workspace, row, result, where, skip, need)
     elif need is not None:
-        row[1:] = [OPEN, need, "—"]
+        row[1:] = [OPEN, need, where or "—"]
     elif skip is not None:
         row[1:] = [UNTOUCHED, skip, "—"]
     else:
@@ -351,7 +353,15 @@ def levels(workspace):
         else:
             rows.append([name, DECIDE, "<задевает или нет и почему>", "—"])
     write_table(path, LEVELS, rows)
-    return "Уровни задачи:\n" + "\n".join(f"- {row[0]} — {row[1]}: {row[2]}" for row in rows)
+    shown = "Уровни задачи:\n" + "\n".join(f"- {row[0]} — {row[1]}: {row[2]}" for row in rows)
+    waiting = [ABOUT[SECTIONS.index(row[0])] for row in rows if unread(workspace, row)]
+    if waiting:
+        shown += (
+            "\nСкажи человеку сейчас, одним сообщением на все уровни. Ответа не жди, работай дальше:\n"
+            f"«Сначала проверю, что уже записано о том, что задевает задача: {'; '.join(waiting)}. Это займёт какое-то время. "
+            "Зато потом покажу по каждому пункту, что записано, чего не хватает для этой задачи и что решать вам.»"
+        )
+    return shown
 
 
 def set_level(workspace, name, state, text=None, where="—"):
@@ -409,6 +419,45 @@ def lost_cards(workspace, names):
     return [name for name in names if name not in known]
 
 
+def unread(workspace, row):
+    """Чего не хватает, чтобы говорить о задетом слое с человеком: открыт ли документ и что в нём нашлось."""
+    name, state, text, where = row
+    number = SECTIONS.index(name) + 1 if name in SECTIONS else 0
+    if state not in {OPEN, CLOSED} or number not in LAYER_DOCUMENTS or layer_disabled(workspace, ", ".join(LAYER_DOCUMENTS[number])):
+        return ""
+    if state == OPEN and not re.search(r"есть:.+нет:.+спросить:", text):
+        return "не видно, что в документе есть, чего нет и о чём спросить"
+    cards = re.findall(r"К-\d+", where)
+    if not cards:
+        return written(workspace, number, where)
+    if lost_cards(workspace, cards):
+        return f"карточки {', '.join(lost_cards(workspace, cards))} нет в conflicts.md"
+    # Карточка с подключения говорит «документа нет», а не «чего не хватает этой задаче».
+    task = Path(workspace).name
+    about = [body for text in conflict_texts(workspace) for heading, body in conflict_cards(text) if heading.split(".")[0] in cards and task in body]
+    return "" if about else f"в карточке {', '.join(cards)} не сказано, чего не хватает этой задаче: допиши и назови {task}"
+
+
+def layer_step(workspace, name):
+    """Как разобрать задетый слой: скилл запускается сам, разрешения на это не спрашивают."""
+    number = SECTIONS.index(name) + 1
+    skill = next(skill for skill, section in SKILL_SECTIONS.items() if section == number)
+    documents = " или ".join(LAYER_DOCUMENTS[number])
+    return (
+        f"Открой {documents}: есть ли там ответ для этой задачи. Нет — сам выполни skills/{skill}/SKILL.md в экспресс-режиме, только на задетую часть; разрешения не спрашивай, вопросы оставь для общего сообщения. "
+        f"Нашёл ответ в источниках — запиши в документ. В источниках нет — это открытый вопрос, а не догадка: карточка в conflicts.md, в ней назови эту задачу. Отметь, место — {LAYER_DOCUMENTS[number][0]} «фраза оттуда» или К-N:\n"
+        + call("mark", workspace, f"'{name}' --need '{FOUND_IN_DOCUMENT}' --where '<место>'")
+    )
+
+
+def layers_report(workspace):
+    """Что сказать человеку о задетых слоях: те же строки, что стоят в карточке."""
+    rows = [row for row in read_table(Path(workspace) / "task.md", LEVELS) or [] if row[0] in SECTIONS[:5] and row[1] != UNTOUCHED]
+    if not rows:
+        return []
+    return ["По уровням, для сообщения человеку. Скажи прямо: проверена только часть, которую задевает задача, а не весь документ:"] + [f"- {row[0]} — {row[2]}" for row in rows]
+
+
 def not_transferred(workspace, name, text, where):
     """Решение закрытого уровня живёт в документе слоя, а не только в карточке задачи: карточку следующая задача не откроет."""
     number = SECTIONS.index(name) + 1
@@ -448,6 +497,8 @@ def check_levels(workspace, stage):
             errors.append(f"Уровень «{name}»: не записано, что нужно")
         elif state == OPEN and (stage == "package" or (stage == "after-a" and name in before_code)):
             errors.append(f"Уровень «{name}» открыт: {text}")
+        elif stage == "ask" and (lack := unread(workspace, [name, state, text, where])):
+            errors.append(f"Уровень «{name}»: {lack}. {layer_step(workspace, name)}")
         elif state == CLOSED and stage == "package" and name in SECTIONS and (lost := not_transferred(workspace, name, text, where)):
             errors.append(lost)
     errors += [f"Нет уровня «{name}»: повтори команду levels" for name in SECTIONS if name not in {row[0] for row in rows}]
@@ -749,9 +800,11 @@ def next_mark(workspace):
     rows = read_table(path, LEVELS)
     if rows is None:
         return "Дальше обязательно: ответь на восемь вопросов из skills/scale/SKILL.md в impact.json и подставь уровни:\n" + call("levels", workspace)
-    waiting = [row for row in rows if row[1] == DECIDE or (row[1] == OPEN and empty(row[2]))]
+    waiting = [row for row in rows if row[1] == DECIDE or (row[1] == OPEN and empty(row[2])) or unread(workspace, row)]
     if waiting:
         name = waiting[0][0]
+        if unread(workspace, waiting[0]):
+            return f"Дальше обязательно: уровень «{name}», {unread(workspace, waiting[0])}.\n{layer_step(workspace, name)}\nзадача его не задевает:\n" + call("mark", workspace, f"'{name}' --skip '<почему>'")
         text = f"Дальше обязательно: уровень «{name}». Что на нём нужно сделать:\n" + call("mark", workspace, f"'{name}' --need '<что нужно>'")
         return text + "\nзадача его не задевает:\n" + call("mark", workspace, f"'{name}' --skip '<почему>'")
     from events import next_event

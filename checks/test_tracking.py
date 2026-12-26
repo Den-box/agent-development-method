@@ -11,8 +11,8 @@ METHOD = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(METHOD / "checks"))
 sys.path.insert(0, str(METHOD / "scripts"))
 
-from checks_core import CARD_FIELDS, SCALE_LAYERS, SECTIONS
-from tracking import DIVE, FACTS, HEADERS, LEVELS, STATUSES, TASK_DIVE, check_levels, read_index, read_table, sections_for, table
+from checks_core import ABOUT, CARD_FIELDS, SCALE_LAYERS, SECTIONS
+from tracking import DIVE, FACTS, HEADERS, LEVELS, STATUSES, TASK_DIVE, check_levels, layers_report, read_index, read_table, sections_for, table
 
 LINK = "https://docs.example.test/page"
 FOUND_AT = ("--elsewhere", "да, main.py", "--access", "да, main.py", "--refusal", "да, main.py", "--tests", "да, test.py", "--why", "да, README")
@@ -66,6 +66,12 @@ class TrackingTest(unittest.TestCase):
         self.ok("judge", task, "--solution", "Заказ по номеру", "--where", "main.py", *FOUND_AT)
         if research:
             self.ok("mark", task, "Ресерч", "--result", "нужна ссылка с ключом", "--where", LINK)
+
+    def read_layer(self, name, task=None):
+        """Слой разобран: ответа в документе нет, есть карточка, которая называет эту задачу."""
+        task = task or self.task
+        (task / "conflicts.md").write_text(f"## К-9. Чего не хватает\n\nНужно для {task.name}.\n", encoding="utf-8")
+        return self.ok("mark", task, name, "--need", "есть: ничего; нет: контракт ручки; спросить: что ответить", "--where", "К-9")
 
     def split(self):
         self.ok("mark", self.task, "Посмотрел проект", "--result", "страницы и оплаты нет", "--where", "main.py")
@@ -189,7 +195,7 @@ class TrackingTest(unittest.TestCase):
         self.ok("levels", self.task)
         for name in ("Стенд и приёмка", "Выкатка", "Наблюдение", "Сопровождение"):
             self.ok("mark", self.task, name, "--skip", "не меняется")
-        self.ok("mark", self.task, "Системная аналитика", "--need", "контракт ручки")
+        self.read_layer("Системная аналитика")
         self.ok("mark", self.task, "Меняет функции", "--result", "ФТ-3. Отмена заказа")
         self.ok("mark", self.task, "ФТ-3 С1-С13", "--skip", "проверяется только уровень")
         self.assertIn("Напиши".lower(), self.ok("next", self.task, "--stage", "ask", "--who", "Саша").lower())
@@ -201,8 +207,48 @@ class TrackingTest(unittest.TestCase):
             text = re.sub(rf"(?m)^- {re.escape(field)}:.*$", f"- {field}: нет", text)
         card.write_text(text, encoding="utf-8")
         output = self.run_command("next", self.task, "--stage", "after-a")[1]
-        self.assertIn("«Системная аналитика» открыт: контракт ручки", output)
+        self.assertIn("«Системная аналитика» открыт: есть: ничего; нет: контракт ручки", output)
         self.assertIn("у «Решения человека» нет даты", output)
+
+    # скилл слоя
+
+    def test_touched_layer_is_read_without_asking_permission(self):
+        self.dive()
+        self.answer(yes=(3, 4))
+        output = self.ok("levels", self.task)
+        self.assertEqual(1, output.count("Скажи человеку сейчас"), "одно предупреждение на все слои")
+        for words in (ABOUT[1], ABOUT[3], "какое-то время", "Ответа не жди"):
+            self.assertIn(words, output)
+        self.assertNotRegex(output.split("«Сначала")[1].split("»")[0], r"skills|\.md|минут")
+        self.assertIn("сам выполни skills/product-analysis/SKILL.md в экспресс-режиме", output)
+        self.assertIn("разрешения не спрашивай", output)
+
+    def test_layer_without_trace_stops_the_message(self):
+        self.answer(yes=(4,))
+        self.ok("levels", self.task)
+        name = "Системная аналитика"
+        lack = lambda: next((error for error in check_levels(self.task, "ask") if f"«{name}»" in error), "")
+        self.ok("mark", self.task, name, "--need", "контракт ручки", "--where", "Саша")
+        self.assertIn("не видно, что в документе есть", lack())
+        full = "есть: оформление; нет: отмены; спросить: до какого момента"
+        self.ok("mark", self.task, name, "--need", full)
+        self.assertIn("документ не назван", lack())
+        (self.project / "conflicts.md").write_text("## К-1. Нет spec.md\n\nС подключения.\n", encoding="utf-8")
+        self.ok("mark", self.task, name, "--need", full, "--where", "К-1")
+        self.assertIn("не сказано, чего не хватает этой задаче: допиши и назови cancel", lack())
+        (self.project / "conflicts.md").write_text("## К-1. Нет spec.md\n\nДля cancel не хватает правил отмены.\n", encoding="utf-8")
+        self.assertEqual("", lack())
+        (self.project / "spec.md").write_text("### ФТ-2. Отмена заказа\n", encoding="utf-8")
+        self.ok("mark", self.task, name, "--need", full, "--where", "spec.md «Отмена заказа»")
+        self.assertEqual("", lack())
+        self.assertIn(f"- {name} — {full}", layers_report(self.task))
+
+    def test_disabled_layer_and_small_bug_start_no_skill(self):
+        self.answer(yes=(4,))
+        (self.project / "AGENTS.md").write_text("| spec.md | нет | отключён | — | — |\n| Контракт | нет | отключён | — | — |\n", encoding="utf-8")
+        self.assertNotIn("Скажи человеку сейчас", self.ok("levels", self.task))
+        self.answer()
+        self.assertNotIn("Скажи человеку сейчас", self.ok("levels", self.task))
 
     def close(self, where, name="Системная аналитика"):
         self.ok("mark", self.task, name, "--result", "отмена до передачи в доставку", "--where", where)
@@ -324,7 +370,6 @@ class TrackingTest(unittest.TestCase):
         self.assertIn("check: Отмена с проверкой — анализ", self.ok("rules", self.project))
 
     def test_closed_level_changes_project_map(self):
-        from orchestrator import ABOUT
         from tracking import on_stage
 
         rows = [[f"{number}. {name}", "—", "—", "—", "есть" if number == 5 else "открытый вопрос"] for number, name in enumerate(SECTIONS, 1)]
