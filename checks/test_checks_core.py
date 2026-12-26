@@ -255,6 +255,30 @@ class ChecksTest(unittest.TestCase):
         self.assertFalse(any("dev@example.test" in finding for finding in findings))
         self.assertTrue(any("email" in finding for finding in findings))
 
+    def test_sensitive_reads_utf16_bom_and_skips_decimal_fractions(self):
+        (self.workspace / "log.txt").write_bytes("token=secret123\n".encode("utf-16"))
+        (self.workspace / "coords.txt").write_text("lat=0.1234567890123456 lon=41.7707083893\n", encoding="utf-8")
+        findings = check_sensitive(self.workspace)
+        self.assertEqual(["log.txt:1:секрет"], findings)
+
+    def test_sensitive_diff_reports_file_path_and_respects_exclude(self):
+        bundle = self.repo / "frontend" / "dist" / "assets"
+        bundle.mkdir(parents=True)
+        (bundle / "app.js").write_text("var x={token:1,y:'token=minified'};\n", encoding="utf-8")
+        (self.repo / "config.py").write_text("token='real_secret_123'\n", encoding="utf-8")
+        subprocess.run(["git", "add", "."], cwd=self.repo, check=True)
+        subprocess.run(["git", "commit", "-qm", "Add bundle and config"], cwd=self.repo, check=True)
+        findings = check_sensitive(self.workspace, self.repo, self.base)
+        self.assertTrue(any("diff:frontend/dist/assets/app.js:" in item for item in findings))
+        self.assertTrue(any("diff:config.py:" in item for item in findings))
+        (self.workspace / "mode.json").write_text(
+            json.dumps({"mode": "closed", "work_mode": "пачкой", "sensitive_exclude": ["frontend/dist/assets/*"]}),
+            encoding="utf-8",
+        )
+        filtered = check_sensitive(self.workspace, self.repo, self.base)
+        self.assertFalse(any("frontend/dist/assets/app.js" in item for item in filtered))
+        self.assertTrue(any("diff:config.py:" in item for item in filtered))
+
     def test_conflicts_overdue_and_no_new_task_cards(self):
         self.assertEqual([], check_conflicts(self.workspace))
         (self.workspace / "conflicts.md").write_text(
