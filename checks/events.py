@@ -6,11 +6,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "nfr" / "scripts"))
 
 import check_nfr as nfr
-from checks_core import CHANGES, card_value, conflict_cards, conflict_texts, impact_answers, load_json, project_root
-from tracking import EVENTS, call, card, empty, is_epic, one_line, read_table, set_field, small, write_table
+from checks_core import CHANGES, card_value, conflict_cards, conflict_texts, impact_answers, layer_disabled, load_json, project_root
+from tracking import DATED, EVENTS, call, card, empty, is_epic, one_line, read_table, set_field, small, write_table
 
 RULE, SHARED, REFUSED, LATER, ASKED, BLANK = "требование", "общее правило", "не подходит", "открытый вопрос", "вопрос человеку", "пусто"
 FUNCTIONS, BUG, NOTHING = "функции", "мелкий баг", "нет"
+RECORD = "Найденное в спеку"
 # Две буквы и больше: ФТ-3 — функция, а Н-3, В-3 и К-3 — требование, вопрос и карточка.
 FUNCTION = re.compile(r"[A-ZА-ЯЁ]{2,}-\d+")
 # «Да» на эти вопросы означает, что поведение меняется: сказать «функций не меняю» уже нельзя.
@@ -60,7 +61,8 @@ def known(project, name):
             else:
                 text, where = "; ".join(needs[item] for item in ids), ", ".join(ids)
             if text and not nfr.empty(piece):
-                found.update({code: (state, text, where) for code in nfr.events(piece)})
+                shown = LATER if text.lower().startswith(LATER) else state
+                found.update({code: (shown, text, where) for code in nfr.events(piece)})
     return found
 
 
@@ -135,6 +137,8 @@ def take_mark(workspace, name, result, where, skip, need):
     """Отметки про функции и события; None, если строка не отсюда."""
     if one_line(name).lower() == CHANGES.lower():
         return mark_functions(workspace, result, where, skip)
+    if one_line(name).lower() == RECORD.lower():
+        return mark_record(workspace, result, skip)
     if FUNCTION.match(one_line(name)):
         return mark_event(workspace, one_line(name), result, where, skip, need)
     return None
@@ -184,6 +188,16 @@ def mark_event(workspace, name, result, where, skip, need):
     return f"Отмечено: {function} {', '.join(codes)} — {values[0]}: {one_line(values[1])}"
 
 
+def mark_record(workspace, result, skip):
+    answer = one_line(result if result is not None else skip)
+    if not DATED.search(answer):
+        raise ValueError("назови, кто и когда ответил, с датой ГГГГ-ММ-ДД")
+    if skip is not None and not re.search("[«\"].+[»\"]", answer):
+        raise ValueError("отказ запиши словами человека: --skip '«<его слова>», <кто>, ГГГГ-ММ-ДД'")
+    set_field(card(workspace), RECORD, f"{'да' if skip is None else 'нет'}: {answer}")
+    return f"Отмечено: {RECORD} — {card_value(workspace, RECORD)}"
+
+
 # --- проверки
 
 
@@ -203,9 +217,58 @@ def in_criteria(workspace):
     return named
 
 
+def ask_to_record(workspace):
+    """Вопрос человеку в конце задачи; пусто, если спрашивать не о чем или ответ уже есть."""
+    found = found_here(workspace) if changed(workspace)[0] == FUNCTIONS else []
+    if not found or card_value(workspace, RECORD) or layer_disabled(workspace, "spec.md"):
+        return ""
+    return (
+        "спроси человека, записать ли в описание системы то, что решили по ходу задачи (текст — pipelines/change.md, шаг З): "
+        + "; ".join(row[3] for row in found) + "\nсогласился:\n" + call("mark", workspace, f"'{RECORD}' --result '<кто>, ГГГГ-ММ-ДД'")
+        + "\nотказался, требование останется в карточке:\n" + call("mark", workspace, f"'{RECORD}' --skip '«<его слова>», <кто>, ГГГГ-ММ-ДД'")
+    )
+
+
+def journal_row(rows):
+    """Готовая строка для nfr.md из событий карточки: вручную тринадцать событий переписывают с пропусками."""
+    cells = {RULE: [], SHARED: [], REFUSED: []}
+    for _, code, state, text, where in rows:
+        if state in (RULE, SHARED):
+            cells[state].append(f"{code} → {where if nfr.NEED.search(where) else 'Н-<номер>'}")
+        else:
+            cells[REFUSED].append(f"{code} — {text.replace(';', ',')}")
+    return "| " + " | ".join([rows[0][0], *("; ".join(cell) or "—" for cell in cells.values())]) + " |"
+
+
+def check_recorded(workspace):
+    """Человек согласился — требование действительно лежит в спеке; слова «записал» этого не доказывают."""
+    question = ask_to_record(workspace)
+    if question:
+        return ["Найденное в задаче не записано: " + question]
+    if not card_value(workspace, RECORD).startswith("да"):
+        return []
+    project, errors, functions = project_root(workspace), [], []
+    rows = read_table(card(workspace), EVENTS) or []
+    for name in dict.fromkeys(row[0] for row in found_here(workspace)):
+        functions.append(key(name))
+        written = known(project, key(name))
+        missing = [row for row in found_here(workspace) if row[0] == name and written.get(row[1], ("",))[0] not in (RULE, SHARED)]
+        if missing:
+            errors.append(
+                f"{name}: человек согласился записать, а в спеке этого нет: {', '.join(f'{row[1]} «{row[3]}»' for row in missing)}.\n"
+                f"1. В spec.md под описанием функции поставь таблицу по skills/nfr/assets/spec-quality.md, у каждого требования — свой номер Н-N.\n"
+                f"2. В nfr.md, раздел «{nfr.FUNCTIONS}», поставь строку, вместо <номер> — эти номера. Файла нет — скопируй skills/nfr/assets/nfr.md:\n"
+                f"{journal_row([row for row in rows if row[0] == name])}\n"
+                f"3. Там же, в разделе «{nfr.COVERAGE}», поставь ссылку Н-N у подходящего признака."
+            )
+    return errors or (nfr.check_files(project / "nfr.md", functions)[0] if functions else [])
+
+
 def check_events(workspace, stage):
     if is_epic(workspace):
         return []
+    if stage == "package":
+        return check_recorded(workspace)
     kind, _ = changed(workspace)
     if kind is None:
         return ["Не записано, какие функции меняет задача: " + hint(workspace)]

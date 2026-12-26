@@ -5,7 +5,7 @@ import subprocess
 from pathlib import Path
 
 from checks_core import AGREEMENT_FIELDS, SECTIONS, agreements, conflict_cards, conflict_texts, load_json, missing_documents, project_root, project_sections, quality_run, run_checks, section_mark, task_exceptions
-from events import show as show_events
+from events import ask_to_record, show as show_events
 from onboarding import show, skipped
 from tracking import add_tables, epic_of, find_row, is_epic, new_card, next_mark, on_stage, one_line, row_title, set_row, small
 
@@ -241,7 +241,8 @@ def next_action(workspace, done, repo=None, base=None):
     if done == "after-e":
         return "Дальше обязательно: ревью отдельной сессией по skills/review-and-accept/SKILL.md, отчёт в review.md, затем:\n" + command("record-step", workspace, None, repo, base)
     if done == "J":
-        return "Дальше обязательно: оформи package.md и запусти:\n" + command("next", workspace, "package", repo, base)
+        question = ask_to_record(workspace)
+        return (f"Дальше обязательно: {question}\nПотом" if question else "Дальше обязательно:") + " оформи package.md и запусти:\n" + command("next", workspace, "package", repo, base)
     if done == "package":
         return "Скажи человеку, что готово, что изменилось на карте проекта и что не проверено (текст — pipelines/change.md, шаг З).\nЗадачу можно отдавать разработчику. Перед слиянием или выкаткой обязательно:\n" + command("merge-gate", workspace, None, repo, base)
     return ""

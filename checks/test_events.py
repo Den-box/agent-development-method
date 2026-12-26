@@ -1,5 +1,7 @@
 """События С1–С13: задача не идёт к человеку, пока не решено, что будет, когда что-то пойдёт не так."""
 import json
+import re
+import shutil
 import sys
 import unittest
 from pathlib import Path
@@ -10,6 +12,7 @@ sys.path.insert(0, str(METHOD / "scripts"))
 
 from checks_core import check_request
 from events import check_events, known, questions
+from orchestrator import next_action
 import test_tracking
 from tracking import EVENTS, read_table
 
@@ -79,6 +82,44 @@ class EventsTest(unittest.TestCase):
         self.assertIn("Внеси в «Готово, когда»", self.ok("next", self.task, "--stage", "ask"))
         (self.task / "requirements.json").write_text(json.dumps([{"id": "Т-1", "events": "ФТ-2 С6"}]), encoding="utf-8")
         self.assertEqual([], check_events(self.task, "after-a"))
+
+    def found(self):
+        self.ready()
+        self.ok("mark", self.task, "Меняет функции", "--result", "ФТ-2. Отмена")
+        self.ok("mark", self.task, "ФТ-2 С1-С13", "--skip", "проверка записи; учебная")
+        self.ok("mark", self.task, "ФТ-2 С6", "--result", "отвечаем «уже отменён»", "--where", "Саша, 2026-12-26")
+
+    def test_human_decides_what_goes_to_the_spec(self):
+        self.found()
+        self.assertIn("спроси человека, записать ли", check_events(self.task, "package")[0])
+        self.assertIn("спроси человека, записать ли", next_action(self.task, "J"))
+        self.refuse("с датой", "mark", self.task, "Найденное в спеку", "--result", "Саша")
+        self.refuse("словами человека", "mark", self.task, "Найденное в спеку", "--skip", "Саша, 2026-12-26")
+        self.ok("mark", self.task, "Найденное в спеку", "--skip", "«не надо, это временно», Саша, 2026-12-26")
+        self.assertEqual([], check_events(self.task, "package"))
+        self.assertIn("отвечаем «уже отменён»", (self.task / "task.md").read_text(encoding="utf-8"), "требование остаётся в карточке")
+
+    def test_agreed_need_is_really_in_the_spec(self):
+        self.found()
+        self.ok("mark", self.task, "Найденное в спеку", "--result", "Саша, 2026-12-26")
+        error = check_events(self.task, "package")[0]
+        self.assertIn("С6 «отвечаем «уже отменён»»", error)
+        row = next(line for line in error.splitlines() if line.startswith("| ФТ-2"))
+        self.assertIn("| С6 → Н-<номер> |", row)
+        shutil.copy(METHOD / "skills" / "nfr" / "assets" / "nfr.md", self.project / "nfr.md")
+        journal = (self.project / "nfr.md").read_text(encoding="utf-8")
+        journal = re.sub(r"(?m)^\| <ФТ-1.*$", lambda _: row.replace("<номер>", "3"), journal)
+        (self.project / "nfr.md").write_text(journal, encoding="utf-8")
+        (self.project / "spec.md").write_text("## Функции\n\n### ФТ-2. Отмена\n\n" + HEAD + NEED.format("Н-3", "ФТ-2", "нажали дважды"), encoding="utf-8")
+        self.assertEqual(["Н-3: нет ссылки ни у одного признака в разделе «Полнота»"], check_events(self.task, "package"))
+        (self.project / "nfr.md").write_text(journal.replace("| Безотказность | открытый вопрос |", "| Безотказность | Н-3 |"), encoding="utf-8")
+        self.assertEqual([], check_events(self.task, "package"))
+        self.assertEqual("требование", known(self.project, "ФТ-2")["С6"][0])
+
+    def test_disabled_spec_is_not_asked_about(self):
+        self.found()
+        (self.project / "AGENTS.md").write_text("| spec.md | нет | отключён | — | — |\n", encoding="utf-8")
+        self.assertEqual([], check_events(self.task, "package"))
 
     def test_event_mark_refuses_wrong_places(self):
         self.ready()

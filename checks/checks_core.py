@@ -952,7 +952,7 @@ def run_checks(workspace, stage="package", repo=None, base=None, history=False, 
         checks["ask"] = ["Разбор не проверен: сначала next --stage ask, потом разговор с человеком и только затем after-a"]
     if stage in {"ask", "after-a", "package"}:
         checks["levels"] = check_levels(workspace, stage)
-    if stage in {"ask", "after-a"}:
+    if stage in {"ask", "after-a", "package"}:
         checks["events"] = check_events(workspace, stage)
     if stage in {"after-a", "package"}:
         checks["request"] = check_request(workspace, stage)
