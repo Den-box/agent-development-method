@@ -5,6 +5,7 @@ import subprocess
 from pathlib import Path
 
 from checks_core import AGREEMENT_FIELDS, SECTIONS, agreements, conflict_cards, conflict_texts, load_json, missing_documents, project_root, project_sections, quality_run, run_checks, section_mark, task_exceptions
+from events import show as show_events
 from onboarding import show, skipped
 from tracking import add_tables, epic_of, find_row, is_epic, new_card, next_mark, on_stage, one_line, row_title, set_row, small
 
@@ -259,11 +260,14 @@ def stop_action(workspace, stage, repo=None, base=None):
 def next_stage(workspace, stage, repo=None, base=None, skip=None, attempt=1, approved_by=None, approved_at=None, skip_reason=None, history=False, who="человек"):
     workspace = Path(workspace)
     result = run_checks(workspace, stage, repo, base, history=history, skip=skip, attempt=attempt, approved_by=approved_by, approved_at=approved_at, skip_reason=skip_reason)
+    # Список событий агент видит и при отказе: по нему он закрывает пустое.
+    events = [show_events(workspace)] if stage == ASK and (workspace / "task.md").is_file() else []
+    result["notes"] = [text for text in events if text]
     if not result["passed"]:
         return result
     evidence = workspace / "runs" / f"{result['stage']}.json"
-    write_json(evidence, result)
-    result["notes"] = on_stage(workspace, stage, who)
+    write_json(evidence, {name: value for name, value in result.items() if name != "notes"})
+    result["notes"] += on_stage(workspace, stage, who)
     if stage == ASK:
         return result
     steps_path = workspace / "steps.json"

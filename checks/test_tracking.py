@@ -165,6 +165,8 @@ class TrackingTest(unittest.TestCase):
         self.answer()
         self.ok("levels", self.task)
         self.assertEqual(["Код и ревью", "Сборка и тесты"], [row[0] for row in read_table(self.task / "task.md", LEVELS) if row[1] == "открыт"])
+        self.assertIn("мелкий баг — одной строкой", self.run_command("next", self.task, "--stage", "ask")[1])
+        self.ok("mark", self.task, "Меняет функции", "--result", "С12, ввели чужой номер", "--where", "test_order.py")
         output = self.ok("next", self.task, "--stage", "ask")
         self.assertIn("одним коротким сообщением", output)
         self.assertEqual("анализ", read_index(self.project)[1][0]["Статус"])
@@ -188,6 +190,8 @@ class TrackingTest(unittest.TestCase):
         for name in ("Стенд и приёмка", "Выкатка", "Наблюдение", "Сопровождение"):
             self.ok("mark", self.task, name, "--skip", "не меняется")
         self.ok("mark", self.task, "Системная аналитика", "--need", "контракт ручки")
+        self.ok("mark", self.task, "Меняет функции", "--result", "ФТ-3. Отмена заказа")
+        self.ok("mark", self.task, "ФТ-3 С1-С13", "--skip", "проверяется только уровень")
         self.assertIn("Напиши".lower(), self.ok("next", self.task, "--stage", "ask", "--who", "Саша").lower())
         row = read_index(self.project)[1][0]
         self.assertEqual(("ждёт ответа", "Саша"), (row["Статус"], row["Кого ждём"]))

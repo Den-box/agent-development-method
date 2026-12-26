@@ -6,7 +6,7 @@ from pathlib import Path
 
 from checks_core import CARD_FIELDS, DOCUMENT_SECTIONS, QUESTION_IDS, SCALE_LAYERS, SECTIONS, SKILL_SECTIONS, card_value, impact_answers, load_json, project_root, project_sections, section_mark
 
-DIVE, FOUND, LEVELS, PARTS = "Погружение", "Найденные решения", "Уровни", "Части"
+DIVE, FOUND, LEVELS, EVENTS, PARTS = "Погружение", "Найденные решения", "Уровни", "События", "Части"
 LOOK, KIND, RUN, JUDGE, RESEARCH, TOGETHER = "Посмотрел проект", "Таск или эпик", "Проверил запуском", "Оценил решения", "Ресерч", "Все части вместе"
 TASK_DIVE = (LOOK, KIND, RUN, JUDGE, RESEARCH)
 EPIC_DIVE = (LOOK, KIND, RESEARCH, TOGETHER)
@@ -16,6 +16,7 @@ HEADERS = {
     DIVE: ("Шаг", "Состояние", "Что узнал", "Где видно"),
     FOUND: ("Решение", "Где", *FACTS, "Вывод"),
     LEVELS: ("Уровень", "Состояние", "Что нужно или сделано", "Где видно"),
+    EVENTS: ("Функция", "Событие", "Решение", "Что должно быть", "Основание"),
     PARTS: ("№", "Часть", "После", "Согласие"),
 }
 TODO, DONE, NOT_NEEDED = "не начато", "готово", "не нужен"
@@ -204,11 +205,16 @@ def call(name, workspace, tail=""):
 
 
 def mark(workspace, name, result=None, where=None, skip=None, need=None):
-    """Одна команда на все отметки карточки: и погружение, и уровни."""
+    """Одна команда на все отметки карточки: погружение, уровни, функции и события."""
+    from events import take_mark
+
     path = card(workspace)
     given = [value for value in (result, skip, need) if value is not None]
     if len(given) != 1 or empty(given[0]):
         raise ValueError("нужно ровно одно: --result «что узнал или сделал», --skip «почему не нужно» или --need «что нужно на уровне», без <…>")
+    taken = take_mark(workspace, name, result, where, skip, need)
+    if taken:
+        return taken
     wanted = re.sub(r"^\d+\.\s*", "", one_line(name)).lower()
     for heading in (DIVE, LEVELS):
         rows = read_table(path, heading) or []
@@ -720,4 +726,6 @@ def next_mark(workspace):
         name = waiting[0][0]
         text = f"Дальше обязательно: уровень «{name}». Что на нём нужно сделать:\n" + call("mark", workspace, f"'{name}' --need '<что нужно>'")
         return text + "\nзадача его не задевает:\n" + call("mark", workspace, f"'{name}' --skip '<почему>'")
-    return ""
+    from events import next_event
+
+    return next_event(workspace)

@@ -2,18 +2,19 @@
 import json
 from pathlib import Path
 
-from checks_core import CARD_FIELDS, EXCEPTIONS, SECTIONS
-from tracking import CODE, DIVE, DONE, FOUND, HEADERS, JUDGE, KIND, LEVELS, OPEN, RESEARCH, TASK_DIVE, TESTS, UNTOUCHED, table
+from checks_core import CARD_FIELDS, CHANGES, EXCEPTIONS, SECTIONS
+from tracking import CODE, DIVE, DONE, EVENTS, FOUND, HEADERS, JUDGE, KIND, LEVELS, OPEN, RESEARCH, TASK_DIVE, TESTS, UNTOUCHED, table
 
 
 def filled_card(**fields):
-    values = {**{field: "заполнено" for field in CARD_FIELDS}, EXCEPTIONS: "нет", "Решения человека": "владелец подтвердил, 2026-12-25"}
+    values = {**{field: "заполнено" for field in CARD_FIELDS}, EXCEPTIONS: "нет", "Решения человека": "владелец подтвердил, 2026-12-25", CHANGES: "ФТ-1. Проверка"}
     values.update(fields)
     results = {KIND: "таск: результат один", JUDGE: "похожего нет"}
     dive = [[name, DONE, results.get(name, "проверено"), "https://docs.example.test" if name == RESEARCH else "main.py"] for name in TASK_DIVE]
     levels = [[name, OPEN, "нужно", "—"] if name in {CODE, TESTS} else [name, UNTOUCHED, "проверено", "—"] for name in SECTIONS]
+    events = [["ФТ-1. Проверка", f"С{number}", "не подходит", "проверено", "—"] for number in range(1, 14)]
     lines = "\n".join(f"- {field}: {value}" for field, value in values.items())
-    return f"{lines}\n\n## {DIVE}\n\n{table(HEADERS[DIVE], dive)}\n\n## {FOUND}\n\n{table(HEADERS[FOUND], [])}\n\n## {LEVELS}\n\n{table(HEADERS[LEVELS], levels)}\n"
+    return f"{lines}\n\n## {DIVE}\n\n{table(HEADERS[DIVE], dive)}\n\n## {FOUND}\n\n{table(HEADERS[FOUND], [])}\n\n## {LEVELS}\n\n{table(HEADERS[LEVELS], levels)}\n\n## {EVENTS}\n\n{table(HEADERS[EVENTS], events)}\n"
 
 
 def pass_ask(workspace):

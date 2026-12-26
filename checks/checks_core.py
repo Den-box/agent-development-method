@@ -43,8 +43,9 @@ CARD_FIELDS = {
     "Не входит": "что не делаем",
     "Решения человека": "кто, когда и что решил, или «не понадобились»",
     "Исключения из договорённостей": "«нет» или что разрешено только в этой задаче, кто и когда разрешил",
+    "Меняет функции": "ставит команда mark: какие, «нет» и почему, или событие мелкого бага и его тест",
 }
-EXCEPTIONS = "Исключения из договорённостей"
+EXCEPTIONS, CHANGES = "Исключения из договорённостей", "Меняет функции"
 # Единственный список разделов проекта. METHOD, шаблоны и итог подключения сверяются с ним тестом.
 SECTIONS = (
     "Бизнес-анализ", "Продуктовая аналитика", "Дизайн-макеты", "Системная аналитика", "Архитектура", "Код и ревью",
@@ -154,14 +155,12 @@ def check_request(workspace, stage="package"):
             errors.append(f"{requirement['id']}: нет итога")
         if stage == "package" and requirement["id"] not in package_text:
             errors.append(f"{requirement['id']}: нет итога в package.md")
-        normalized_source = normalize(source)
-        matched = False
-        for sentence in list(remaining):
-            if normalized_source in normalize(sentence):
-                remaining.remove(sentence)
-                matched = True
-                break
-        if not matched:
+        # Одна фраза человека может дать несколько критериев: «да, всё верно» относится ко всему списку.
+        fitting = [sentence for sentence in split_request(request) if normalize(source) in normalize(sentence)]
+        first = next((sentence for sentence in fitting if sentence in remaining), None)
+        if first:
+            remaining.remove(first)
+        if not fitting:
             errors.append(f"{requirement.get('id', '<без ID>')}: источник не найден в запросе")
         if requirement.get("restored") and stage in {"after-a", "after-e"}:
             has_yes = any(answer.get("answer") == "yes" for answer in impact_answers(workspace).values())
@@ -941,6 +940,7 @@ def check_code_before_a(workspace, repo, base):
 def run_checks(workspace, stage="package", repo=None, base=None, history=False, skip=None, attempt=1, approved_by=None, approved_at=None, skip_reason=None):
     if attempt not in {1, 2, 3}:
         raise ValueError("attempt должен быть 1, 2 или 3")
+    from events import check_events
     from tracking import check_dive, check_levels, unanswered
 
     workspace = Path(workspace)
@@ -952,6 +952,8 @@ def run_checks(workspace, stage="package", repo=None, base=None, history=False, 
         checks["ask"] = ["Разбор не проверен: сначала next --stage ask, потом разговор с человеком и только затем after-a"]
     if stage in {"ask", "after-a", "package"}:
         checks["levels"] = check_levels(workspace, stage)
+    if stage in {"ask", "after-a"}:
+        checks["events"] = check_events(workspace, stage)
     if stage in {"after-a", "package"}:
         checks["request"] = check_request(workspace, stage)
         checks["work_mode"] = check_work_mode(workspace)
