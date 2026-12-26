@@ -9,11 +9,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from checks_core import run_checks
 from onboarding import EVERY as ONBOARDING_STAGES, back, finish, set_pace, set_whole, show, skip, skip_all
+from adr import begin_base
 from size import report
 from orchestrator import is_init, next_action, next_stage, project_map, record_holes, record_step, rules, start_task, stop_action
 from tracking import agree, change_status, early_part, epic, in_work, judge, levels, mark, task_list
 
-CHECK_NAMES = ("request", "tests", "steps", "sensitive", "invisible", "agents", "conflicts", "impact", "worktree", "environment_init", "storage_init", "work_mode", "code_before_a", "review_head", "package_impact", "project_map", "card", "agreements", "quality", "stages", "answers", "dive", "levels", "events", "adr", "security", "reviewer", "runbook", "ask")
+CHECK_NAMES = ("request", "tests", "steps", "sensitive", "invisible", "agents", "conflicts", "impact", "worktree", "environment_init", "storage_init", "work_mode", "code_before_a", "review_head", "package_impact", "project_map", "card", "agreements", "quality", "stages", "base_decisions", "answers", "dive", "levels", "events", "adr", "security", "reviewer", "runbook", "ask")
 
 # Флаги команды judge по порядку вопросов FACTS.
 JUDGE_FACTS = ("--elsewhere", "--access", "--refusal", "--tests", "--why")
@@ -46,6 +47,7 @@ def main():
     start.add_argument("--title", help="название задачи одной строкой")
     start.add_argument("--request", help="слова человека дословно")
     start.add_argument("--epic", help="имя эпика, если берёшь его часть")
+    start.add_argument("--new-product", action="store_true", help="продукт с нуля: завести таблицу базовых решений")
     mark_parser = sub.add_parser("mark", help="отметка в карточке: погружение или уровень")
     mark_parser.add_argument("workspace", type=Path)
     mark_parser.add_argument("name")
@@ -114,7 +116,11 @@ def main():
             print(report(args.paths))
             return 0
         if args.command == "start":
+            if args.new_product and not is_init(args.workspace):
+                raise ValueError("--new-product — только для projects/<проект>/tasks/init/")
             workspace = start_task(args.workspace, args.title, args.request, args.epic)
+            if args.new_product:
+                print(f"Базовые решения: {begin_base(workspace)}. На каждый выбор — свой ADR, до первого кода")
             print(f"Рабочая папка создана: {workspace}" if is_init(workspace) else f"Карточка задачи создана: {workspace / 'task.md'}")
             if not is_init(workspace):
                 print(rules(workspace))

@@ -1011,7 +1011,7 @@ def check_code_before_a(workspace, repo, base):
 def run_checks(workspace, stage="package", repo=None, base=None, history=False, skip=None, attempt=1, approved_by=None, approved_at=None, skip_reason=None):
     if attempt not in {1, 2, 3}:
         raise ValueError("attempt должен быть 1, 2 или 3")
-    from adr import check_adr
+    from adr import check_adr, check_base
     from events import check_events
     from security import check_security
     from tracking import check_dive, check_levels, unanswered
@@ -1074,6 +1074,7 @@ def run_checks(workspace, stage="package", repo=None, base=None, history=False, 
         checks["reviewer"] = check_reviewer(workspace) if finished(workspace, "команда и процесс") else []
         checks["quality"] = check_quality(workspace)
         checks["stages"] = check_stages(workspace)
+        checks["base_decisions"] = check_base(workspace)
     allowed_skips = set(checks)
     unknown_skips = set(skip or []) - allowed_skips
     if unknown_skips:

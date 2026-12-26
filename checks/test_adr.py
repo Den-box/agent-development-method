@@ -10,7 +10,7 @@ METHOD = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(METHOD / "checks"))
 sys.path.insert(0, str(METHOD / "scripts"))
 
-from adr import check_adr
+from adr import BASE, CHOICES, begin_base, check_adr, check_base
 from checks_core import SECTIONS
 from tracking import HEADERS, LEVELS, table
 
@@ -92,6 +92,59 @@ class AdrTest(unittest.TestCase):
         self.assertIn("ADR к нему нет", self.problems())
         (self.project / "AGENTS.md").write_text("| ADR | репозиторий shop, docs/decisions/ | создан | — | — |\n", encoding="utf-8")
         self.assertEqual("", self.problems())
+
+
+class BaseDecisionsTest(AdrTest):
+    """Новый продукт: без принятых базовых решений код не начинают."""
+
+    def setUp(self):
+        super().setUp()
+        self.init = self.project / "tasks" / "init"
+        self.init.mkdir()
+
+    def base(self, *answers):
+        rows = "\n".join(f"| {name} | о чём | {answer} |" for name, answer in zip(CHOICES, answers))
+        (self.init / BASE).write_text(f"| Выбор | О чём | ADR |\n|---|---|---|\n{rows}\n", encoding="utf-8")
+
+    def compared(self, number, **changes):
+        self.adr(number, **changes)
+        path = self.project / "adr" / f"{number:04d}-списание.md"
+        path.write_text(path.read_text(encoding="utf-8").replace("<Содержание, преимущества, издержки и риски.>", "Проще, но медленнее."), encoding="utf-8")
+
+    def found(self):
+        return "\n".join(check_base(self.init))
+
+    def test_existing_product_is_not_asked(self):
+        self.assertEqual("", self.found())
+
+    def test_every_choice_is_required(self):
+        begin_base(self.init)
+        self.assertEqual(len(CHOICES), len(check_base(self.init)))
+        for name in CHOICES:
+            self.assertIn(f"«{name}» — нет ADR", self.found())
+
+    def test_started_table_is_kept(self):
+        self.base("ADR-0001", "ADR-0002", "ADR-0003", "ADR-0004")
+        before = (self.init / BASE).read_text(encoding="utf-8")
+        begin_base(self.init)
+        self.assertEqual(before, (self.init / BASE).read_text(encoding="utf-8"))
+
+    def test_accepted_choices_pass_and_storage_may_be_unnecessary(self):
+        for number in (1, 2, 3):
+            self.compared(number)
+        self.base("ADR-0001", "не нужно: данные не храним", "ADR-0002", "ADR-0003")
+        self.assertEqual("", self.found())
+        self.base("ADR-0001", "не нужно:", "ADR-0002", "ADR-0003")
+        self.assertIn("«База данных» — нет ADR", self.found())
+
+    def test_draft_shared_adr_and_choice_without_comparison_fail(self):
+        self.compared(1, Статус="Предложено")
+        self.adr(2)
+        self.compared(3)
+        self.base("ADR-0001", "ADR-0002", "ADR-0003", "ADR-0003")
+        self.assertIn("«Язык и фреймворк»: решение не принято", self.found())
+        self.assertIn("«База данных»: вариантов меньше двух", self.found())
+        self.assertIn("назван у двух выборов: «Архитектура» и «Выкатка»", self.found())
 
 
 if __name__ == "__main__":
