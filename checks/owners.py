@@ -50,7 +50,7 @@ def check_reviewer(workspace):
     """Спросили о команде — на карте должно быть, кто смотрит код или что не смотрит никто."""
     found = owners(workspace)
     if not who_reviews(workspace):
-        return [f"Раздел {CODE_SECTION}. Код и ревью: в колонке «Кто» нет, кто смотрит код. " + (f"В проекте есть CODEOWNERS: {', '.join(found)}" if found else f"Спроси человека и запиши: «пишет <имя>, смотрит <имя>» или «пишет <имя>, {NOBODY}»")]
+        return [f"Раздел {CODE_SECTION}. Код и ревью: в колонке «Кто» нет, кто смотрит код. " + (f"В проекте есть CODEOWNERS: {', '.join(found)}" if found else f"Спроси человека и запиши: «пишет <имя>, смотрит <имя>», «смотрит любой другой из команды» или «пишет <имя>, {NOBODY}»")]
     if found and nobody_reviews(workspace):
         return [f"Раздел {CODE_SECTION}. Код и ревью: записано «{NOBODY}», а в проекте есть CODEOWNERS: {', '.join(found)}. Уточни у человека"]
     return []

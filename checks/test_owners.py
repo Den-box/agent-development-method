@@ -56,6 +56,9 @@ class OwnersTest(unittest.TestCase):
         self.assertEqual([], check_reviewer(self.init))
         self.agents("пишет Саша, не смотрит никто")
         self.assertEqual([], check_reviewer(self.init))
+        self.agents("пишет Саша, смотрит любой другой из команды")
+        self.assertEqual([], check_reviewer(self.init))
+        self.assertFalse(nobody_reviews(self.init))
 
     def test_nobody_disputes_with_file(self):
         self.write("CODEOWNERS")
