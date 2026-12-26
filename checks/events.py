@@ -6,8 +6,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "nfr" / "scripts"))
 
 import check_nfr as nfr
-from checks_core import CHANGES, card_value, conflict_cards, conflict_texts, impact_answers, layer_disabled, load_json, project_root
-from tracking import DATED, EVENTS, call, card, empty, is_epic, one_line, read_table, set_field, small, write_table
+from checks_core import CHANGES, card_value, impact_answers, layer_disabled, load_json, project_root
+from tracking import DATED, EVENTS, call, card, empty, is_epic, lost_cards, one_line, read_table, set_field, small, write_table
 
 RULE, SHARED, REFUSED, LATER, ASKED, BLANK = "требование", "общее правило", "не подходит", "открытый вопрос", "вопрос человеку", "пусто"
 FUNCTIONS, BUG, NOTHING = "функции", "мелкий баг", "нет"
@@ -178,8 +178,8 @@ def mark_event(workspace, name, result, where, skip, need):
         values = [ASKED, need, "—"]
     else:
         values = [LATER if skip.lower().startswith(LATER) else REFUSED, skip, "—"]
-        cards = {heading.split(".")[0] for text in conflict_texts(workspace) for heading, _ in conflict_cards(text)}
-        if values[0] == LATER and not set(re.findall(r"К-\d+", skip)) & cards:
+        cards = re.findall(r"К-\d+", skip)
+        if values[0] == LATER and (not cards or lost_cards(workspace, cards)):
             raise ValueError("у отложенного вопроса назови карточку из conflicts.md: --skip 'открытый вопрос К-N: <какой>'")
     for row in rows:
         if key(row[0]) == function and row[1] in codes:

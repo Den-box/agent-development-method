@@ -4,7 +4,7 @@ import shlex
 from datetime import date
 from pathlib import Path
 
-from checks_core import CARD_FIELDS, DOCUMENT_SECTIONS, QUESTION_IDS, SCALE_LAYERS, SECTIONS, SKILL_SECTIONS, card_value, impact_answers, load_json, project_root, project_sections, section_mark
+from checks_core import CARD_FIELDS, DOCUMENT_SECTIONS, LAYER_DOCUMENTS, QUESTION_IDS, SCALE_LAYERS, SECTIONS, SKILL_SECTIONS, card_value, conflict_cards, conflict_texts, impact_answers, layer_disabled, load_json, project_root, project_sections, section_mark, written
 
 DIVE, FOUND, LEVELS, EVENTS, PARTS = "Погружение", "Найденные решения", "Уровни", "События", "Части"
 LOOK, KIND, RUN, JUDGE, RESEARCH, TOGETHER = "Посмотрел проект", "Таск или эпик", "Проверил запуском", "Оценил решения", "Ресерч", "Все части вместе"
@@ -403,6 +403,32 @@ def check_dive(workspace):
     return errors
 
 
+def lost_cards(workspace, names):
+    """Названные карточки, которых в conflicts.md нет."""
+    known = {heading.split(".")[0] for text in conflict_texts(workspace) for heading, _ in conflict_cards(text)}
+    return [name for name in names if name not in known]
+
+
+def not_transferred(workspace, name, text, where):
+    """Решение закрытого уровня живёт в документе слоя, а не только в карточке задачи: карточку следующая задача не откроет."""
+    number = SECTIONS.index(name) + 1
+    if number not in LAYER_DOCUMENTS or layer_disabled(workspace, ", ".join(LAYER_DOCUMENTS[number])):
+        return ""
+    cards = re.findall(r"К-\d+", where)
+    refused = re.search(r"не запис", where, re.I) and DATED.search(where) and re.search(r"[«\"].+[»\"]", where)
+    if refused or (cards and not lost_cards(workspace, cards)):
+        return ""
+    problem = f"карточки {', '.join(lost_cards(workspace, cards))} нет в conflicts.md" if cards else written(workspace, number, where)
+    if not problem:
+        return ""
+    document = LAYER_DOCUMENTS[number][0]
+    return (
+        f"Уровень «{name}»: решение не перенесено, {problem}. Запиши его в {' или '.join(LAYER_DOCUMENTS[number])} и отметь место:\n"
+        + call("mark", workspace, f"'{name}' --result '{one_line(text)}' --where '{document} «<заголовок или фраза оттуда>»'")
+        + "\nдокумента нет — спроси человека, завести ли. Не хочет: --where 'не записывать: «<его слова>», <кто>, ГГГГ-ММ-ДД'. Отложил: --where 'К-N'"
+    )
+
+
 def check_levels(workspace, stage):
     rows = read_table(Path(workspace) / "task.md", LEVELS)
     if rows is None:
@@ -411,7 +437,7 @@ def check_levels(workspace, stage):
     errors = []
     touched = {SECTIONS[number - 1] for number in touched_levels(impact_answers(workspace))}
     before_code = set(SECTIONS[:5])
-    for name, state, text, _ in rows:
+    for name, state, text, where in rows:
         if state not in {DECIDE, OPEN, CLOSED, UNTOUCHED}:
             errors.append(f"Уровень «{name}»: неизвестное состояние «{state}»")
         elif name in touched and state == UNTOUCHED and text == SKIPPED_BY_ANSWERS:
@@ -422,6 +448,8 @@ def check_levels(workspace, stage):
             errors.append(f"Уровень «{name}»: не записано, что нужно")
         elif state == OPEN and (stage == "package" or (stage == "after-a" and name in before_code)):
             errors.append(f"Уровень «{name}» открыт: {text}")
+        elif state == CLOSED and stage == "package" and name in SECTIONS and (lost := not_transferred(workspace, name, text, where)):
+            errors.append(lost)
     errors += [f"Нет уровня «{name}»: повтори команду levels" for name in SECTIONS if name not in {row[0] for row in rows}]
     return errors
 

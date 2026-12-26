@@ -56,6 +56,11 @@ MARKS = ("есть", "частично", "открытый вопрос", "не 
 DOCUMENT_SECTIONS = {
     "business-analysis.md": 1, "vision.md": 1, "product.md": 2, "design.md": 3, "spec.md": 4, "Контракт": 4, "architecture.md": 5,
 }
+# В чём записывают решение раздела; у остальных разделов своего документа нет.
+LAYER_DOCUMENTS = {
+    number: tuple(name for name, section in DOCUMENT_SECTIONS.items() if section == number) + (("environment.md",) if number == 5 else ())
+    for number in range(1, 6)
+}
 # Тот же раздел, если таблица масштаба называет скилл, а не документ.
 SKILL_SECTIONS = {
     "business-analysis": 1, "product-analysis": 2, "interface-design": 3, "system-analysis": 4, "technical-design": 5, "release-and-observe": 9,
@@ -570,19 +575,38 @@ def check_card(workspace):
     return errors
 
 
-def layer_disabled(workspace, document):
+def document_rows(workspace):
+    """Карта документов проекта: имя строчными → ячейки строки."""
     agents = project_root(workspace) / "AGENTS.md"
-    if not agents.is_file():
-        return False
-    documents = [part.strip().lower() for part in document.split(",")]
-    statuses = []
-    for line in agents.read_text(encoding="utf-8").splitlines():
-        if not line.startswith("|"):
-            continue
-        columns = [column.strip() for column in line.strip().strip("|").split("|")]
-        if len(columns) >= 3 and columns[0].lower() in documents:
-            statuses.append(columns[2].lower())
+    lines = agents.read_text(encoding="utf-8").splitlines() if agents.is_file() else []
+    rows = [[column.strip() for column in line.strip().strip("|").split("|")] for line in lines if line.startswith("|")]
+    return {row[0].lower(): row for row in rows if len(row) >= 3}
+
+
+def layer_disabled(workspace, document):
+    rows = document_rows(workspace)
+    statuses = [rows[name][2].lower() for name in (part.strip().lower() for part in document.split(",")) if name in rows]
     return bool(statuses) and all(status == "отключён" for status in statuses)
+
+
+def written(workspace, number, place):
+    """Записано ли решение раздела там, где сказано. Пусто — да, иначе — чего не хватает: слова «записал» этого не доказывают."""
+    project, rows = project_root(workspace), document_rows(workspace)
+    for name in LAYER_DOCUMENTS[number]:
+        row = rows.get(name.lower(), ["", "", ""])
+        path = project / ("contract.md" if name == "Контракт" else name)
+        elsewhere = [found for found in re.findall(r"[\w-][\w.-]*\.\w+", row[1]) if found != path.name]
+        if not any(known.lower() in place.lower() for known in (name, path.name, *elsewhere)):
+            continue
+        if not path.is_file():
+            # Документ компании лежит у неё, отсюда его не прочитать.
+            return "" if row[2].lower() == "создан" and elsewhere else f"файла {path.name} нет"
+        phrases = [phrase for pair in re.findall(r"«([^»]+)»|\"([^\"]+)\"", place) for phrase in pair if phrase]
+        if not phrases:
+            return f"в {path.name} не названо место: нужен заголовок или фраза оттуда в «кавычках»"
+        text = normalize(path.read_text(encoding="utf-8"))
+        return "" if any(normalize(phrase) in text for phrase in phrases) else f"в {path.name} нет «{phrases[0]}»"
+    return "документ не назван"
 
 
 def levels_written(workspace, question):

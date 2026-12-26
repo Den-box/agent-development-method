@@ -12,7 +12,7 @@ sys.path.insert(0, str(METHOD / "checks"))
 sys.path.insert(0, str(METHOD / "scripts"))
 
 from checks_core import CARD_FIELDS, SCALE_LAYERS, SECTIONS
-from tracking import DIVE, FACTS, HEADERS, LEVELS, STATUSES, TASK_DIVE, read_index, read_table, sections_for, table
+from tracking import DIVE, FACTS, HEADERS, LEVELS, STATUSES, TASK_DIVE, check_levels, read_index, read_table, sections_for, table
 
 LINK = "https://docs.example.test/page"
 FOUND_AT = ("--elsewhere", "да, main.py", "--access", "да, main.py", "--refusal", "да, main.py", "--tests", "да, test.py", "--why", "да, README")
@@ -203,6 +203,41 @@ class TrackingTest(unittest.TestCase):
         output = self.run_command("next", self.task, "--stage", "after-a")[1]
         self.assertIn("«Системная аналитика» открыт: контракт ручки", output)
         self.assertIn("у «Решения человека» нет даты", output)
+
+    def close(self, where, name="Системная аналитика"):
+        self.ok("mark", self.task, name, "--result", "отмена до передачи в доставку", "--where", where)
+        return next((error for error in check_levels(self.task, "package") if f"«{name}»" in error), "")
+
+    def test_closed_level_is_written_in_its_document(self):
+        self.answer(yes=(4,))
+        self.ok("levels", self.task)
+        self.assertIn("документ не назван", self.close("Саша, 2026-12-26"))
+        self.assertIn("файла spec.md нет", self.close("spec.md «Отмена заказа»"))
+        (self.project / "spec.md").write_text("### ФТ-2. Отмена заказа\n\nДо передачи в доставку.\n", encoding="utf-8")
+        self.assertIn("не названо место", self.close("spec.md"))
+        self.assertIn("в spec.md нет «Возврат денег»", self.close("spec.md «Возврат денег»"))
+        self.assertEqual("", self.close("spec.md «Отмена заказа»"))
+        self.assertIn("документ не назван", self.close("product.md «Отмена заказа»"), "документ чужого слоя")
+        self.assertIn("mark", self.close("Саша, 2026-12-26"))
+
+    def test_refusal_and_open_question_replace_the_document(self):
+        self.answer(yes=(4,))
+        self.ok("levels", self.task)
+        self.assertIn("документ не назван", self.close("не записывать"), "отказ без слов и даты — не отказ")
+        self.assertEqual("", self.close("не записывать: «нам это не нужно», Саша, 2026-12-26"))
+        self.assertIn("карточки К-5 нет", self.close("К-5"))
+        (self.project / "conflicts.md").write_text("## К-5. Нет spec.md\n", encoding="utf-8")
+        self.assertEqual("", self.close("К-5"))
+
+    def test_disabled_and_foreign_documents_do_not_block(self):
+        self.answer(yes=(4,))
+        self.ok("levels", self.task)
+        rows = "| spec.md | нет | {} | — | — |\n| Контракт | {} | {} | — | — |\n"
+        (self.project / "AGENTS.md").write_text(rows.format("отключён", "нет", "отключён"), encoding="utf-8")
+        self.assertEqual("", self.close("Саша, 2026-12-26"))
+        (self.project / "AGENTS.md").write_text(rows.format("дыра", "репозиторий shop, api/openapi.yaml", "создан"), encoding="utf-8")
+        self.assertEqual("", self.close("openapi.yaml, POST /orders/{id}/cancel"))
+        self.assertIn("документ не назван", self.close("Саша, 2026-12-26"))
 
     def test_code_is_not_allowed_without_checked_dive(self):
         self.assertIn("ask: Разбор не проверен: сначала next --stage ask", self.run_command("next", self.task, "--stage", "after-a")[1])
