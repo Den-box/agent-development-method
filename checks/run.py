@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from checks_core import run_checks
 from onboarding import STAGES as ONBOARDING_STAGES, back, finish, set_pace, show, skip, skip_all
+from size import report
 from orchestrator import is_init, next_action, next_stage, project_map, record_holes, record_step, rules, start_task, stop_action
 from tracking import agree, change_status, early_part, epic, in_work, judge, levels, mark, task_list
 
@@ -87,6 +88,8 @@ def main():
     stage_parser.add_argument("--back", metavar="ЭТАП", help="вернуться к пропущенному этапу")
     stage_parser.add_argument("--who", help="кто отказался")
     stage_parser.add_argument("--until", help="когда вернуться, ГГГГ-ММ-ДД")
+    size_parser = sub.add_parser("size", help="размер проекта и его части, без чтения содержимого")
+    size_parser.add_argument("paths", type=Path, nargs="+")
     map_parser = sub.add_parser("map")
     map_parser.add_argument("workspace", type=Path)
     holes = sub.add_parser("holes")
@@ -106,6 +109,9 @@ def main():
     common(check)
     args = parser.parse_args()
     try:
+        if args.command == "size":
+            print(report(args.paths))
+            return 0
         if args.command == "start":
             workspace = start_task(args.workspace, args.title, args.request, args.epic)
             print(f"Рабочая папка создана: {workspace}" if is_init(workspace) else f"Карточка задачи создана: {workspace / 'task.md'}")

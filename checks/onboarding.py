@@ -123,6 +123,10 @@ def begin(workspace):
         save(workspace, {"name": BEGIN, "status": "начато"})
 
 
+def write_items(workspace, items):
+    path_of(workspace).write_text(json.dumps(items, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
 def pace(workspace):
     chosen = [item for item in load_json(path_of(workspace), []) if item["name"] == PACE]
     return chosen[-1]["result"] if chosen else PACES[0]
@@ -191,7 +195,7 @@ def save(workspace, item):
     items = load_json(path_of(workspace), [])
     now = datetime.now().isoformat(timespec="seconds")
     times = {"started": items[-1].get("finished") if items else None, "finished": now}
-    path_of(workspace).write_text(json.dumps([*items, {**item, **{key: value for key, value in times.items() if value}}], ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    write_items(workspace, [*items, {**item, **{key: value for key, value in times.items() if value}}])
 
 
 def finish(workspace, result):
@@ -292,30 +296,17 @@ def skip(workspace, words, who, until, names=None):
     names = [name for name in STAGES if name in names] if names else left[:1]
     if set(names) - set(left):
         raise ValueError(f"уже пройдены или пропущены: {', '.join(name for name in names if name not in left)}")
-    if not words.strip() or words.strip().startswith("<") or not (who or "").strip():
-        raise ValueError("пропуск решает человек: нужны его слова и имя в --who")
-    try:
-        date.fromisoformat(until or "")
-    except ValueError:
-        raise ValueError("--until — дата ГГГГ-ММ-ДД, когда вернуться. Не назвал — предложи свою и скажи ему") from None
+    check_person(words, who, until)
     if "сверка" in left and not set(LAYERS) - set(names) - {item["name"] for item in skipped(workspace)}:
         names = [name for name in left if name in {*names, "сверка"}]  # сверять нечего
-    project = project_root(workspace)
-    path = project / "conflicts.md"
-    text = path.read_text(encoding="utf-8") if path.is_file() else "# Реестр противоречий и дыр\n"
-    numbers = [int(heading.split(".", 1)[0][2:]) for body in conflict_texts(workspace) for heading, _ in conflict_cards(body)]
-    number = max(numbers, default=0) + 1
     today = date.today().isoformat()
     title = f"{SKIPPED}: {names[0]}" if len(names) == 1 else f"{SKIPPED_MANY}: {', '.join(names)}"
     cost = price(names[0]) if len(names) == 1 else "\n" + "\n".join(f"- {name}: {price(name)}" for name in names)
     documents = [document for name in names if name in LAYERS for document in LAYERS[name][1]]
-    text = text.rstrip() + (
-        f"\n\n## К-{number}. {title}\n\nЧем обойдётся: {cost}\n\n"
-        + (f"Не собраны: {', '.join(documents)}\n\n" if documents else "")
-        + f"Тип: дыра\nКритичность: {'критические данные' if 'пароли' in names else 'обычная'}\nДата открытия: {today}\nВладелец: {who}\n"
-        f"Следующий шаг: вернуться к этапу\nЧем закрыть: вернуться к этапу: {', '.join(names)}\nСрок: {until}\nСтатус: открыт\nРешение: записать, «{words.strip()}», {who}, {today}\n"
+    number = add_card(
+        workspace, title, f"Чем обойдётся: {cost}\n\n" + (f"Не собраны: {', '.join(documents)}\n\n" if documents else ""),
+        "критические данные" if "пароли" in names else "обычная", who, "вернуться к этапу", f"вернуться к этапу: {', '.join(names)}", until, f"записать, «{words.strip()}», {who}, {today}",
     )
-    path.write_text(text, encoding="utf-8")
     for name in names:
         save(workspace, {"name": name, "status": "пропущен", "result": words.strip(), "who": who, "date": today, "card": f"К-{number}"})
     if "где хранить записи" in names:
@@ -324,6 +315,28 @@ def skip(workspace, words, who, until, names=None):
         return f"Этап «{names[0]}» пропущен, карточка К-{number} заведена. Скажи человеку одной фразой, чем это обойдётся: {price(names[0])}. Не уговаривай.\n\n{show(workspace)}"
     cost_lines = "\n".join(not_done(names))
     return f"Пропущено: {', '.join(names)}. Карточка одна, К-{number}. Скажи человеку, чем это обойдётся, и не уговаривай:\n{cost_lines}\n\n{show(workspace)}"
+
+
+def check_person(words, who, until):
+    if not (words or "").strip() or words.strip().startswith("<") or not (who or "").strip():
+        raise ValueError("это решает человек: нужны его слова и имя в --who")
+    try:
+        date.fromisoformat(until or "")
+    except ValueError:
+        raise ValueError("--until — дата ГГГГ-ММ-ДД, когда вернуться. Не назвал — предложи свою и скажи ему") from None
+
+
+def add_card(workspace, title, about, weight, who, step, closing, until, decision):
+    """Карточка открытого вопроса в журнале проекта; номер — следующий."""
+    path = project_root(workspace) / "conflicts.md"
+    text = path.read_text(encoding="utf-8") if path.is_file() else "# Реестр противоречий и дыр\n"
+    numbers = [int(heading.split(".", 1)[0][2:]) for body in conflict_texts(workspace) for heading, _ in conflict_cards(body)]
+    number = max(numbers, default=0) + 1
+    path.write_text(text.rstrip() + (
+        f"\n\n## К-{number}. {title}\n\n{about}Тип: дыра\nКритичность: {weight}\nДата открытия: {date.today().isoformat()}\nВладелец: {who}\n"
+        f"Следующий шаг: {step}\nЧем закрыть: {closing}\nСрок: {until}\nСтатус: открыт\nРешение: {decision}\n"
+    ), encoding="utf-8")
+    return number
 
 
 def skip_all(workspace, words, who, until):
@@ -406,8 +419,7 @@ def back(workspace, name):
         raise ValueError(f"этап «{name}» не пропускали. Пропущенные: {names}")
     kept = [item for item in items if item["name"] != name]
     now = datetime.now().isoformat(timespec="seconds")
-    kept.append({"name": BEGIN, "status": f"вернулись к этапу «{name}»", "finished": now})
-    path_of(workspace).write_text(json.dumps(kept, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    write_items(workspace, [*kept, {"name": "возврат", "status": f"вернулись к этапу «{name}»", "finished": now}])
     return show(workspace)
 
 
