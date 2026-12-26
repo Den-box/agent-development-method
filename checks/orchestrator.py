@@ -6,7 +6,7 @@ from pathlib import Path
 
 from checks_core import ABOUT, AGREEMENT_FIELDS, SECTIONS, agreements, conflict_cards, conflict_texts, load_json, missing_documents, project_root, project_sections, quality_run, run_checks, section_mark, task_exceptions
 from events import ask_to_record, show as show_events
-from onboarding import show, skipped
+from onboarding import begin, not_done, show, skipped
 from tracking import add_tables, epic_of, find_row, is_epic, layers_report, new_card, next_mark, on_stage, one_line, row_title, set_row, small
 
 STAGES = ("init", "after-a", "after-e", "package")
@@ -68,7 +68,9 @@ def start_task(workspace, title=None, request=None, epic=None):
     """Заводит задачу целиком или не создаёт ничего: папка без карточки задачей не считается."""
     workspace = Path(workspace)
     if is_init(workspace):
-        return scaffold(workspace)
+        scaffold(workspace)
+        begin(workspace)
+        return workspace
     if workspace.parent.name != "tasks":
         raise ValueError("Задача не заведена: путь должен быть вида projects/<проект>/tasks/<задача>/")
     if not project_connected(workspace):
@@ -130,6 +132,8 @@ def project_map(workspace):
     if not found:
         return f"Карты проекта ещё нет: в {path} нет раздела «Карта проекта» с одиннадцатью разделами методики. Скажи об этом человеку и заполни карту по pipelines/init.md"
     lines = [
+        connected_as(workspace),
+        "",
         "Карта проекта — всё, что нужно продукту от идеи до сопровождения, и что из этого есть у вас.",
         "Пометки: «есть»; «частично» — есть не всё; «открытый вопрос» — нет или не знаем; «не нужно» — и почему.",
         "",
@@ -154,6 +158,15 @@ def project_map(workspace):
     return "\n".join(lines)
 
 
+def connected_as(workspace):
+    """Как называть проект: пропущенное звучит всегда, иначе неполное подключение выглядит полным."""
+    missed = [item["name"] for item in skipped(project_root(workspace) / "tasks" / "init")]
+    state = "Проект подключён" if project_connected(workspace) else "Проект ещё не подключён: проверка подключения не пройдена"
+    if not missed:
+        return state
+    return "\n".join([f"{state}, пропущено: {', '.join(missed)}. Чем это обходится:", *not_done(missed)])
+
+
 # Что человек найдёт в записях, его словами.
 RECORDS = {
     "business-analysis.md": "зачем продукт, для кого и какая польза",
@@ -165,6 +178,7 @@ RECORDS = {
     "architecture.md": "как всё устроено",
     "testing.md": "что проверяют тесты и как их запускать",
     "environment.md": "команды, которые точно работают",
+    "layers.md": "сверка: каждый сценарий от цели до тестов",
     "nfr.md": "ход проверки по 37 признакам",
     "conflicts.md": "открытые вопросы",
 }
@@ -175,16 +189,16 @@ def recorded(workspace):
     project = project_root(workspace)
     lines = [f"Что записано (папка {project}):"]
     cards = [body for text in conflict_texts(project / "tasks" / "init") for _, body in conflict_cards(text)]
-    opened = sum(bool(re.search(r"(?m)^Статус:\s*открыт", body)) for body in cards)
+    waiting = [body for body in cards if re.search(r"(?m)^Статус:\s*открыт", body)]
+    disputes = sum(bool(re.search(r"(?mi)^Тип:\s*противоречие", body)) for body in waiting)
+    opened = f", сейчас {len(waiting)}" + (f", из них не сходится между собой: {disputes}" if disputes else "")
     for name, about in RECORDS.items():
         if (project / name).is_file():
-            lines.append(f"- {name} — {about}" + (f", сейчас {opened}" if name == "conflicts.md" else ""))
+            lines.append(f"- {name} — {about}" + (opened if name == "conflicts.md" else ""))
     absent = [about for name, about in RECORDS.items() if not (project / name).is_file()]
     if absent:
         lines += ["Ещё не записано:", *(f"- {about}" for about in absent)]
     missed = skipped(project / "tasks" / "init")
-    if missed:
-        lines.append("Пропустили по решению человека: " + "; ".join(f"{item['name']} ({item['card']})" for item in missed))
     lines += ["", "Как это вызвать — скажите агенту:", "- «покажи карту» — этот отчёт", "- «покажи открытые вопросы» — весь список", "- «покажи задачи» — что в работе и кого ждём"]
     lines += [f"- «вернёмся к этапу: {item['name']}» — продолжить с пропущенного места" for item in missed]
     return lines

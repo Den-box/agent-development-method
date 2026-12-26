@@ -8,7 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from checks_core import run_checks
-from onboarding import back, finish, show, skip
+from onboarding import STAGES as ONBOARDING_STAGES, back, finish, set_pace, show, skip, skip_all
 from orchestrator import is_init, next_action, next_stage, project_map, record_holes, record_step, rules, start_task, stop_action
 from tracking import agree, change_status, early_part, epic, in_work, judge, levels, mark, task_list
 
@@ -27,6 +27,14 @@ def common(parser):
     parser.add_argument("--approved-by")
     parser.add_argument("--approved-at")
     parser.add_argument("--skip-reason")
+
+
+def stage_names(value):
+    names = [name.strip().lower() for name in (value or "").split(",") if name.strip()]
+    unknown = [name for name in names if name not in ONBOARDING_STAGES]
+    if unknown:
+        raise ValueError(f"нет таких этапов: {', '.join(unknown)}. Есть: {', '.join(ONBOARDING_STAGES)}")
+    return names
 
 
 def main():
@@ -72,6 +80,10 @@ def main():
     stage_parser.add_argument("workspace", type=Path)
     stage_parser.add_argument("--done", help="что узнал или сделал")
     stage_parser.add_argument("--skip", help="слова человека, который отказался от этапа")
+    stage_parser.add_argument("--pace", metavar="КАК", help="как человек решил идти: по шагам или всё подряд")
+    stage_parser.add_argument("--said", help="его слова об этом")
+    stage_parser.add_argument("--which", metavar="ЭТАПЫ", help="какие этапы пропустить, через запятую; без него — текущий")
+    stage_parser.add_argument("--skip-all", metavar="СЛОВА", help="слова человека, который хочет сразу к задаче: пропускает всё, что осталось")
     stage_parser.add_argument("--back", metavar="ЭТАП", help="вернуться к пропущенному этапу")
     stage_parser.add_argument("--who", help="кто отказался")
     stage_parser.add_argument("--until", help="когда вернуться, ГГГГ-ММ-ДД")
@@ -131,10 +143,14 @@ def main():
         if args.command == "stage":
             if not is_init(args.workspace) or not args.workspace.is_dir():
                 raise ValueError("этапы есть только у подключения: сначала checks/run.py start projects/<проект>/tasks/init/")
-            if args.back:
+            if args.pace:
+                print(set_pace(args.workspace, args.pace, args.said))
+            elif args.back:
                 print(back(args.workspace, args.back))
             elif args.skip is not None:
-                print(skip(args.workspace, args.skip, args.who, args.until))
+                print(skip(args.workspace, args.skip, args.who, args.until, stage_names(args.which)))
+            elif args.skip_all is not None:
+                print(skip_all(args.workspace, args.skip_all, args.who, args.until))
             else:
                 print(show(args.workspace) if args.done is None else finish(args.workspace, args.done))
             return 0

@@ -817,7 +817,7 @@ def quality_skipped(workspace):
     """Карточка о пропуске этапа со словами человека и датой."""
     for text in conflict_texts(workspace):
         for heading, body in conflict_cards(text):
-            if "пропущен этап подключения" in heading.lower() and "качеств" in heading.lower():
+            if re.search(r"пропущен\w* этап\w* подключения", heading.lower()) and "качеств" in heading.lower():
                 return bool(re.search(r"(?mi)^Решение:\s*записать.*\d{4}-\d{2}-\d{2}", body))
     return False
 
@@ -834,7 +834,7 @@ def check_quality(workspace):
 
 
 def reading_skipped(workspace):
-    return any(item["name"] == "чтение проекта" for item in load_json(Path(workspace) / "stages.json", []) if item.get("status") == "пропущен")
+    return any(item["name"] == "осмотр" for item in load_json(Path(workspace) / "stages.json", []) if item.get("status") == "пропущен")
 
 
 def check_environment_init(workspace, repo=None):
