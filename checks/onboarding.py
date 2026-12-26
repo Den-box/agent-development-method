@@ -8,7 +8,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "nfr" / "scripts"))
 
 from check_nfr import DATE, QUESTIONS, empty, tables
-from checks_core import AGREEMENT_FIELDS, DOCUMENT_SECTIONS, LATER, SECTIONS, conflict_cards, conflict_texts, load_json, project_root
+from checks_core import AGREEMENT_FIELDS, DOCUMENT_SECTIONS, LATER, RUNBOOK, SECTIONS, conflict_cards, conflict_texts, load_json, project_root
 
 METHOD = Path(__file__).resolve().parents[1]
 INIT = METHOD / "pipelines" / "init.md"
@@ -45,7 +45,7 @@ LAYERS = {
     "продукт": ("product-analysis", ("product.md",), "Продукт"),
     "экраны": ("interface-design", ("design.md",), "Экраны"),
     "правила": ("system-analysis", ("spec.md", "Контракт"), "Правила"),
-    "устройство": ("technical-design", ("architecture.md",), "Устройство и код"),
+    "устройство": ("technical-design", ("architecture.md", RUNBOOK), "Устройство и код"),
     "тесты": ("testing", ("testing.md",), "Тесты"),
 }
 # Что этап оставляет после себя: без этого он не пройден, а при пропуске названо в карточке.
@@ -74,6 +74,7 @@ WORK = {
     "качество": "Получил «да» — работай по skills/nfr/SKILL.md, «Порядок для всей системы».",
     **{
         name: f"Получил «да» — выполни скилл {skill} по таблице и правилам из pipelines/init.md, «Слои по одному». Документ: {', '.join(documents)}. Вопросы не задавай сейчас, а записывай в layers.md."
+        + (f" {RUNBOOK} собирай скиллом release-and-observe, режим «Описать как есть»." if RUNBOOK in documents else "")
         for name, (skill, documents, _) in LAYERS.items()
     },
 }
@@ -432,7 +433,7 @@ def draft_agents(workspace, who, today):
         cells = [cell.strip() for cell in line.strip().strip("|").split("|")] if line.startswith("|") else []
         section = re.match(r"\| (\d+)\. ", line)
         field = next((name for name in AGREEMENT_FIELDS if line.startswith(f"- {name}:")), None)
-        if cells and (cells[0] in DOCUMENT_SECTIONS or cells[0] in {"testing.md", "environment.md"}):
+        if cells and (cells[0] in DOCUMENT_SECTIONS or cells[0] in {"testing.md", "environment.md", RUNBOOK}):
             name = "contract.md" if cells[0] == "Контракт" else cells[0]
             status = "создан" if (project / name).is_file() else "нет ответа" if cells[0] in missed else LATER
             line = f"| {cells[0]} | — | {status} | не проверялся | нет |"

@@ -39,7 +39,7 @@ description: Решает, таск это или эпик, и по восьми
    | 5. Данные | `spec.md`, `architecture.md` | `system-analysis`, `technical-design` |
    | 6. Риск | `spec.md`, `environment.md` | `system-analysis`, `technical-design` |
    | 7. НФТ | `spec.md` | `system-analysis` |
-   | 8. Окружение и выкатка | `environment.md`, `architecture.md` | `technical-design`, `release-and-observe` |
+   | 8. Окружение и выкатка | `environment.md`, `architecture.md`, `runbook.md` | `technical-design`, `release-and-observe` |
 
    Документа нет, или в нём нет ответа для этой задачи, — это дыра слоя, даже если код понятен: правило, взятое из догадки, в коде выглядит так же, как верное. **Выполни скилл из таблицы сам, разрешения не спрашивай:** в экспресс-режиме, только на затронутую часть. До запуска предупреди человека, готовый текст — [change.md](../../pipelines/change.md), А5.
    - Ответ нашёлся в источниках — запиши его в документ слоя. Документ на три строки не дописывай догадками.

@@ -29,7 +29,7 @@ SCALE_LAYERS = {
     "5": ("spec.md, architecture.md", "system-analysis, technical-design"),
     "6": ("spec.md, environment.md", "system-analysis, technical-design"),
     "7": ("spec.md", "system-analysis"),
-    "8": ("environment.md, architecture.md", "technical-design, release-and-observe"),
+    "8": ("environment.md, architecture.md, runbook.md", "technical-design, release-and-observe"),
 }
 EMAIL = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 PEM = re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----")
@@ -67,6 +67,8 @@ DOCUMENT_STATUSES = ("создан", LATER, "дыра", "отключён", "н�
 DOCUMENT_SECTIONS = {
     "business-analysis.md": 1, "vision.md": 1, "product.md": 2, "design.md": 3, "spec.md": 4, "Контракт": 4, "architecture.md": 5,
 }
+# Один документ на три раздела: как выкатывают, как узнают о сбое и кто чинит.
+RUNBOOK, RUNBOOK_SECTIONS = "runbook.md", (9, 10, 11)
 # В чём записывают решение раздела; у остальных разделов своего документа нет.
 LAYER_DOCUMENTS = {
     number: tuple(name for name, section in DOCUMENT_SECTIONS.items() if section == number) + (("environment.md",) if number == 5 else ())
@@ -760,14 +762,35 @@ def missing_documents(workspace):
     missing = {}
     for line in path.read_text(encoding="utf-8").splitlines() if path.is_file() else []:
         columns = [column.strip() for column in line.strip().strip("|").split("|")] if line.startswith("|") else []
-        if len(columns) < 3 or columns[0] not in DOCUMENT_SECTIONS or columns[2] != "создан":
+        if len(columns) < 3 or columns[0] not in (*DOCUMENT_SECTIONS, RUNBOOK) or columns[2] != "создан":
             continue
         name = "contract.md" if columns[0] == "Контракт" else columns[0]
         # Ссылку и путь в другой репозиторий отсюда не проверить; здесь — только то, что должно лежать рядом.
         local = columns[1].lower() in {"", "—", "-", "нет"} or re.search(rf"(?<![\w/.-]){re.escape(name)}(?![\w/])", columns[1])
         if local and not (project / name).is_file():
-            missing[DOCUMENT_SECTIONS[columns[0]]] = name
+            missing.update(dict.fromkeys(document_sections(columns[0]), name))
     return missing
+
+
+def document_sections(document):
+    """Разделы карты, которые описывает документ."""
+    return RUNBOOK_SECTIONS if document == RUNBOOK else (DOCUMENT_SECTIONS[document],)
+
+
+def check_runbook(workspace):
+    """Файл есть — в нём все три части и ни одной незаполненной строки: неизвестное названо открытым вопросом."""
+    path = project_root(workspace) / RUNBOOK
+    if not path.is_file():
+        return []
+    text = path.read_text(encoding="utf-8")
+    parts = {number: re.search(rf"(?ms)^## {SECTIONS[number - 1]}[ \t]*$(.*?)(?=^## |\Z)", text) for number in RUNBOOK_SECTIONS}
+    errors = [f"{RUNBOOK}: нет части «{SECTIONS[number - 1]}»" for number, part in parts.items() if not part]
+    for number, part in parts.items():
+        for line in part.group(1).splitlines() if part else []:
+            cells = [cell.strip() for cell in line.strip().strip("|").split("|")] if line.startswith("|") else []
+            if cells and any(not cell or re.search(r"<(?:\.\.\.|[а-яё«][^<>]*)>", cell, re.I) for cell in cells):
+                errors.append(f"{RUNBOOK}, «{SECTIONS[number - 1]}»: не заполнена строка «{cells[0]}»; не знаешь — «открытый вопрос, К-N»")
+    return errors
 
 
 def check_project_map(workspace):
@@ -778,24 +801,26 @@ def check_project_map(workspace):
     errors = []
     cards = [card for text in conflict_texts(workspace) for card in conflict_cards(text)]
     open_sections = {}
-    for document in DOCUMENT_SECTIONS:
+    for document in (*DOCUMENT_SECTIONS, RUNBOOK):
         row = next((line for line in lines if line.startswith("|") and len(line.strip().strip("|").split("|")) >= 3 and line.strip().strip("|").split("|")[0].strip().lower() == document.lower()), None)
         if not row:
-            errors.append(f"В карте документов нет строки {document}")
+            # У проектов, подключённых раньше, строки runbook.md нет: её добавит первая задача про выкатку.
+            if document != RUNBOOK:
+                errors.append(f"В карте документов нет строки {document}")
             continue
         columns = [column.strip() for column in row.strip().strip("|").split("|")]
         if len(columns) < 3 or columns[2] not in DOCUMENT_STATUSES:
             errors.append(f"{document}: статус должен быть одним из: {', '.join(DOCUMENT_STATUSES)}")
             continue
         if columns[2] in {"дыра", "нет ответа", LATER}:
-            open_sections[DOCUMENT_SECTIONS[document]] = (document, columns[2])
+            open_sections.update(dict.fromkeys(document_sections(document), (document, columns[2])))
         if columns[2] in {"дыра", "нет ответа"}:
             matching = [body for heading, body in cards if document.lower() in (heading + body).lower()]
             if not matching:
                 errors.append(f"{document}: нужна карточка с именем документа в заголовке или тексте")
             elif not re.search(r"(?m)^Чем закрыть:\s*\S+", matching[0]):
                 errors.append(f"{document}: в карточке нет «Чем закрыть»")
-    errors += [f"{name}: записан созданным, а файла в папке проекта нет; укажи, где он лежит, или поставь «дыра»" for name in missing_documents(workspace).values()]
+    errors += [f"{name}: записан созданным, а файла в папке проекта нет; укажи, где он лежит, или поставь «дыра»" for name in dict.fromkeys(missing_documents(workspace).values())]
     sections = project_sections(workspace)
     for number, name in enumerate(SECTIONS, 1):
         columns = sections.get(number)
@@ -1034,6 +1059,8 @@ def run_checks(workspace, stage="package", repo=None, base=None, history=False, 
         checks["review_head"] = check_review_current(workspace, repo)
         checks["package_impact"] = check_package_impact(workspace)
         checks["adr"] = check_adr(workspace)
+    if stage in {"init", "package"}:
+        checks["runbook"] = check_runbook(workspace)
     if stage == "init":
         from onboarding import check_stages, finished
         from owners import check_reviewer
