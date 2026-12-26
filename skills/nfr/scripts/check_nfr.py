@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Проверяет журнал нефункциональных требований: nfr.md по шаблону assets/nfr.md.
+"""Проверяет прогон по 37 признакам: журнал nfr.md и требования в spec.md рядом с ним.
 
 Проверяет форму, а не смысл:
 - у каждой функции разложены все события С1–С13;
@@ -10,7 +10,7 @@
 - ссылки на Н-N и В-N ведут на существующие строки.
 
 Использование:
-    python3 check_nfr.py nfr.md
+    python3 check_nfr.py nfr.md                  # spec.md берётся из той же папки
     python3 check_nfr.py nfr.md --only 'ФТ-3'    # только эти функции
 """
 import argparse
@@ -19,9 +19,8 @@ import sys
 from pathlib import Path
 
 TEMPLATE = Path(__file__).resolve().parents[1] / "assets" / "nfr.md"
-FUNCTIONS, SYSTEM, NEEDS, LIMITS, QUESTIONS, COVERAGE, CONFLICTS = (
-    "Функции", "Вся система", "Требования", "Рамки", "Вопросы", "Полнота", "Споры требований",
-)
+FUNCTIONS, SYSTEM, QUESTIONS, COVERAGE, CONFLICTS = "Функции", "Вся система", "Вопросы", "Полнота", "Споры требований"
+NEEDS, LIMITS = ("Качество: вся система", "Качество: функции"), "Рамки"
 FUNCTION_EVENTS = [f"С{number}" for number in range(1, 14)]
 NEED_FIELDS = ("ID", "Где", "Требование", "Цель", "Предел", "Чем мерить", "Откуда число", "Проверка", "Сейчас")
 NOW = ("выполнено:", "не выполнено:", "не проверено:")
@@ -77,7 +76,7 @@ def outcome(value, where, needs, questions):
         return "вопрос", [f"{where}: вопроса {item} нет в разделе «{QUESTIONS}»" for item in ids if item not in questions]
     ids = NEED.findall(value)
     if ids:
-        return "требование", [f"{where}: требования {item} нет в разделе «{NEEDS}»" for item in ids if item not in needs]
+        return "требование", [f"{where}: требования {item} нет в spec.md" for item in ids if item not in needs]
     return None, [f"{where}: итог «{value}» не понят. Нужно Н-N, «свойство:», «решение:» или «вопрос В-N»"]
 
 
@@ -116,7 +115,7 @@ def check_functions(rows, needs, only):
             if not ids:
                 errors.append(f"{title}: у «{piece}» не назван номер требования Н-N")
             used.update(ids)
-            errors += [f"{title}: требования {item} нет в разделе «{NEEDS}»" for item in ids if item not in needs]
+            errors += [f"{title}: требования {item} нет в spec.md" for item in ids if item not in needs]
         for piece in filter(None, (part.strip() for part in refused.split(";"))):
             if events(piece) and not re.search(r"\w{2,}", EVENT.sub("", piece)):
                 errors.append(f"{title}: у «{piece}» нет причины")
@@ -201,18 +200,19 @@ def template_rows(section, key, others):
     return [tuple(row[column] for column in (key, *others)) for row in tables(TEMPLATE.read_text(encoding="utf-8"))[section]]
 
 
-def check(text, only=None):
+def check(text, spec, only=None):
     """Возвращает ошибки и строки итога."""
-    found, errors = tables(text), []
-    sections = (FUNCTIONS, NEEDS, QUESTIONS) if only else (FUNCTIONS, SYSTEM, NEEDS, LIMITS, QUESTIONS, COVERAGE, CONFLICTS)
-    errors += [f"Нет раздела «{name}» с таблицей" for name in sections if name not in found]
-    needs = by_id([row for row in found.get(NEEDS, []) if not blank_need(row)], NEED, errors, NEEDS)
+    found, written, errors = tables(text), tables(spec), []
+    sections = (FUNCTIONS, QUESTIONS) if only else (FUNCTIONS, SYSTEM, QUESTIONS, COVERAGE, CONFLICTS)
+    errors += [f"nfr.md: нет раздела «{name}» с таблицей" for name in sections if name not in found]
+    errors += [f"spec.md: нет раздела «{name}» с таблицей" for name in (NEEDS if only else (*NEEDS, LIMITS)) if name not in written]
+    needs = by_id([row for name in NEEDS for row in written.get(name, []) if not blank_need(row)], NEED, errors, "Качество")
     questions = by_id([row for row in found.get(QUESTIONS, []) if not all(empty(cell) for cell in row[1:])], QUESTION, errors, QUESTIONS)
     function_errors, used = check_functions(found.get(FUNCTIONS, []), needs, only)
     errors += function_errors
     need_errors, unknown = check_needs(needs.values(), questions, used if only else None)
     errors += need_errors
-    errors += check_questions(questions, unknown, found.get(LIMITS, []), not only)
+    errors += check_questions(questions, unknown, written.get(LIMITS, []), not only)
     if only:
         return errors, summary_needs([needs[item] for item in sorted(used & set(needs), key=order)])
     for code, source, event in template_rows(SYSTEM, 0, (1, 2)):
@@ -230,6 +230,12 @@ def check(text, only=None):
     if not any(row and not empty(row[0]) for row in found.get(CONFLICTS, [])):
         errors.append("Споры требований не разобраны: назови их или напиши «нет» и почему")
     return errors, summary_groups(groups) + summary_needs(needs.values())
+
+
+def check_files(journal, only=None):
+    journal = Path(journal)
+    spec = journal.with_name("spec.md")
+    return check(journal.read_text(encoding="utf-8"), spec.read_text(encoding="utf-8") if spec.is_file() else "", only)
 
 
 def blank_need(row):
@@ -269,12 +275,12 @@ def main(argv=None):
     if not path.is_file():
         print(f"Нет файла {path}. Скопируй шаблон: {TEMPLATE}")
         return 2
-    errors, summary = check(path.read_text(encoding="utf-8"), args.only)
+    errors, summary = check_files(path, args.only)
     if errors:
-        print(f"Журнал не готов, замечаний {len(errors)}:")
+        print(f"Прогон не готов, замечаний {len(errors)}:")
         print("\n".join(f"- {error}" for error in errors))
         return 1
-    print("Журнал полный.")
+    print("Прогон полный.")
     print("\n".join(summary))
     print("Форма проверена. Верны ли требования по смыслу, проверяет человек или независимая сессия.")
     return 0

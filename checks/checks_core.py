@@ -1,6 +1,7 @@
 import json
 import re
 import subprocess
+import sys
 import unicodedata
 import hashlib
 import html
@@ -771,6 +772,35 @@ def check_project_map(workspace):
     return errors
 
 
+def quality_run(workspace):
+    """Прогон по 37 признакам из записей проекта: ошибки и строки итога. None — прогона не было."""
+    journal = project_root(workspace) / "nfr.md"
+    if not journal.is_file():
+        return None
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "nfr" / "scripts"))
+    from check_nfr import check_files
+
+    return check_files(journal)
+
+
+def quality_skipped(workspace):
+    """Карточка о пропуске этапа со словами человека и датой."""
+    for text in conflict_texts(workspace):
+        for heading, body in conflict_cards(text):
+            if "пропущен этап подключения" in heading.lower() and "качеств" in heading.lower():
+                return bool(re.search(r"(?mi)^Решение:\s*записать.*\d{4}-\d{2}-\d{2}", body))
+    return False
+
+
+def check_quality(workspace):
+    result = quality_run(workspace)
+    if result is None:
+        if quality_skipped(workspace):
+            return []
+        return ["Нет nfr.md: пройди этап «Что система выдерживает» по skills/nfr/SKILL.md. Человек пропустил этап — нужна карточка «Пропущен этап подключения: качество» с решением «записать», его словами и датой"]
+    return result[0]
+
+
 def check_environment_init(workspace, repo=None):
     workspace = Path(workspace)
     mode = load_json(workspace / "mode.json")
@@ -930,6 +960,7 @@ def run_checks(workspace, stage="package", repo=None, base=None, history=False, 
         checks["storage_init"] = check_storage_init(workspace, repo)
         checks["project_map"] = check_project_map(workspace)
         checks["agreements"] = check_agreements(workspace)
+        checks["quality"] = check_quality(workspace)
     allowed_skips = set(checks)
     unknown_skips = set(skip or []) - allowed_skips
     if unknown_skips:

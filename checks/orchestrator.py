@@ -4,7 +4,7 @@ import shlex
 import subprocess
 from pathlib import Path
 
-from checks_core import AGREEMENT_FIELDS, SECTIONS, agreements, conflict_cards, conflict_texts, load_json, missing_documents, project_root, project_sections, run_checks, section_mark, task_exceptions
+from checks_core import AGREEMENT_FIELDS, SECTIONS, agreements, conflict_cards, conflict_texts, load_json, missing_documents, project_root, project_sections, quality_run, run_checks, section_mark, task_exceptions
 from tracking import add_tables, epic_of, find_row, is_epic, new_card, next_mark, on_stage, one_line, row_title, set_row, small
 
 STAGES = ("init", "after-a", "after-e", "package")
@@ -136,6 +136,13 @@ def project_map(workspace):
         if mark in {None, "открытый вопрос", "частично"}:
             waiting.append(name)
     lines.append(f"Чего не хватает: {', '.join(waiting)}" if waiting else "Открытых вопросов в разделах нет")
+    quality = quality_run(workspace)
+    if quality is None:
+        lines.append("Что система выдерживает: не проверяли")
+    else:
+        lines += ["Что система выдерживает:", *quality[1][1:]]
+        if quality[0]:
+            lines.append(f"Прогон по качеству не закончен, замечаний {len(quality[0])}: python3 skills/nfr/scripts/check_nfr.py {project_root(workspace) / 'nfr.md'}")
     lines.append(f"Покажи человеку все строки, не сокращай. Пометка устарела — сначала поправь её в {path}, раздел «Карта проекта»")
     return "\n".join(lines)
 

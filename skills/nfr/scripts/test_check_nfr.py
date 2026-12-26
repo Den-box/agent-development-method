@@ -16,36 +16,42 @@ NEEDS = [
 ]
 
 
-def journal(function=FULL, needs=NEEDS, system="свойство: проверено, к системе не относится", signs=None,
-            questions="| В-1 | Что теряете, если пропал час данных? | Н-3 | ждёт |", limits=None, conflicts="| нет | — | проверено 2026-12-26 |"):
+def spec(needs=NEEDS, limits=None):
+    text = (SKILL / "assets" / "spec-quality.md").read_text(encoding="utf-8")
+    text = re.sub(r"(?m)^\| Н-1 \|.*$", lambda _: needs[2], text)
+    text = re.sub(r"(?m)^\| Н-2 \| <.*$", lambda _: "\n".join(needs[:2]), text)
+    return re.sub(r"(?m)^\| Р-1 .*\n\| Р-2 .*$", lambda _: limits or "| Р-1 | Бюджет в месяц | 15 тыс. ₽ | Анна, 2026-12-26 |\n| Р-2 | Законы | 152-ФЗ | Анна, 2026-12-26 |", text)
+
+
+def journal(function=FULL, system="свойство: проверено, к системе не относится", signs=None,
+            questions="| В-1 | Что теряете, если пропал час данных? | Н-3 | ждёт |", conflicts="| нет | — | проверено 2026-12-26 |"):
     text = (SKILL / "assets" / "nfr.md").read_text(encoding="utf-8")
     text = re.sub(r"(?m)^\| <ФТ-1.*$", lambda _: function, text)
-    text = re.sub(r"(?m)^\| Н-1 \|.*$", lambda _: "\n".join(needs), text)
     text = re.sub(r"(?m)^(\| С\d+ \|.*\|) <\.\.\.> \|$", lambda m: f"{m[1]} {system} |", text)
     signs = {"14": "Н-1", "19": "Н-2", "17": "Н-3", **(signs or {})}
     text = re.sub(r"(?m)^(\| (\d+) \|.*\|) <\.\.\.> \|$", lambda m: f"{m[1]} {signs.get(m[2], 'свойство: не нужен этой системе, проверено')} |", text)
     text = re.sub(r"(?m)^\| В-1 \|.*$", lambda _: questions, text)
-    text = re.sub(r"(?m)^\| Р-1 .*\n\| Р-2 .*$", lambda _: limits or "| Р-1 | Бюджет в месяц | 15 тыс. ₽ | Анна, 2026-12-26 |\n| Р-2 | Законы | 152-ФЗ | Анна, 2026-12-26 |", text)
     return re.sub(r"(?m)^\| <Н-1 и Н-2.*$", lambda _: conflicts, text)
 
 
 class JournalTests(unittest.TestCase):
     def errors(self, only=None, **changes):
-        return c.check(journal(**changes), only)[0]
+        written = {name: changes.pop(name) for name in ("needs", "limits") if name in changes}
+        return c.check(journal(**changes), spec(**written), only)[0]
 
     def assertProblem(self, fragment, **changes):
         errors = self.errors(**changes)
         self.assertTrue(any(fragment in error for error in errors), f"нет «{fragment}» в {errors}")
 
     def test_full_journal_passes_and_counts(self):
-        errors, summary = c.check(journal())
+        errors, summary = c.check(journal(), spec())
         self.assertEqual([], errors)
         self.assertIn("- Надёжность — есть: с требованием 2 из 4, ждёт ответа 0, не нужно 2", summary)
         self.assertIn("- Безопасность (физическая) — не нужно: с требованием 0 из 5, ждёт ответа 0, не нужно 5", summary)
         self.assertIn("Требований 3: выполнено 1, не выполнено 1, не проверено 1", summary)
 
     def test_empty_template_fails_everywhere(self):
-        errors = c.check((SKILL / "assets" / "nfr.md").read_text(encoding="utf-8"))[0]
+        errors = c.check(*((SKILL / "assets" / name).read_text(encoding="utf-8") for name in ("nfr.md", "spec-quality.md")))[0]
         self.assertEqual(37, sum(error.startswith("Признак ") for error in errors))
         self.assertEqual(23, sum(bool(re.match(r"С\d+ ", error)) for error in errors))
 
@@ -64,7 +70,7 @@ class JournalTests(unittest.TestCase):
     def test_empty_sign_and_removed_sign_fail(self):
         self.assertProblem("Признак 21 «Подотчётность»: нет итога", signs={"21": ""})
         text = re.sub(r"(?m)^\| 21 \|.*\n", "", journal())
-        self.assertIn("Признак 21 «Подотчётность» пропущен", c.check(text)[0])
+        self.assertIn("Признак 21 «Подотчётность» пропущен", c.check(text, spec())[0])
 
     def test_decision_needs_person_and_date(self):
         self.assertProblem("решение без человека", signs={"21": "решение: позже"})
@@ -74,7 +80,7 @@ class JournalTests(unittest.TestCase):
         self.assertProblem("не понят", signs={"21": "неприменимо"})
 
     def test_question_makes_group_partial(self):
-        errors, summary = c.check(journal(signs={"15": "вопрос В-1"}))
+        errors, summary = c.check(journal(signs={"15": "вопрос В-1"}), spec())
         self.assertEqual([], errors)
         self.assertTrue(any(line.startswith("- Надёжность — частично") for line in summary))
 
@@ -111,19 +117,21 @@ class JournalTests(unittest.TestCase):
     def test_only_checks_named_function(self):
         second = FULL.replace("ФТ-1. Запись", "ФТ-11. Отмена").replace("С6 → Н-1; ", "")
         text = journal(function=f"{FULL}\n{second}", system="<...>")
-        self.assertEqual([], c.check(text, ["ФТ-1"])[0])
-        self.assertTrue(any("ФТ-11" in error and "С6" in error for error in c.check(text, ["ФТ-11"])[0]))
-        self.assertTrue(any("нет в разделе" in error for error in c.check(text, ["ФТ-7"])[0]))
+        self.assertEqual([], c.check(text, spec(), ["ФТ-1"])[0])
+        self.assertTrue(any("ФТ-11" in error and "С6" in error for error in c.check(text, spec(), ["ФТ-11"])[0]))
+        self.assertTrue(any("нет в разделе" in error for error in c.check(text, spec(), ["ФТ-7"])[0]))
 
     def test_command_exit_codes(self):
         with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()) as output:
             path = Path(folder) / "nfr.md"
             self.assertEqual(2, c.main([str(path)]))
             path.write_text(journal(), encoding="utf-8")
+            self.assertEqual(1, c.main([str(path)]), "без spec.md требований нет")
+            path.with_name("spec.md").write_text(spec(), encoding="utf-8")
             self.assertEqual(0, c.main([str(path)]))
             path.write_text(journal(signs={"21": ""}), encoding="utf-8")
             self.assertEqual(1, c.main([str(path)]))
-        self.assertIn("Журнал полный", output.getvalue())
+        self.assertIn("Прогон полный", output.getvalue())
 
 
 class ReferenceTests(unittest.TestCase):
