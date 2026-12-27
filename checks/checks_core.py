@@ -77,6 +77,9 @@ DOCUMENT_SECTIONS = {
 }
 # Один документ на три раздела: как выкатывают, как узнают о сбое и кто чинит.
 RUNBOOK, RUNBOOK_SECTIONS = "runbook.md", (9, 10, 11)
+# «О системе» — почти целиком ссылки: это уже записано в других документах.
+RUNBOOK_PARTS = ("О системе", "Выкатка", "Наблюдение", "Сопровождение")
+RUNBOOK_BASIS = ("ссылка", "проверено", "сказал", "открытый вопрос", "не нужно")
 # В чём записывают решение раздела; у остальных разделов своего документа нет.
 LAYER_DOCUMENTS = {
     number: tuple(name for name, section in DOCUMENT_SECTIONS.items() if section == number) + (("environment.md",) if number == 5 else ())
@@ -844,19 +847,53 @@ def document_sections(document):
     return RUNBOOK_SECTIONS if document == RUNBOOK else (DOCUMENT_SECTIONS[document],)
 
 
+def broken_link(workspace, place):
+    """Ведёт ли ссылка куда-нибудь: `architecture.md «Части»`. Пусто — ведёт или проверить отсюда нельзя."""
+    if re.search(r"https?://", place):
+        return ""
+    name = re.search(r"[\w/-][\w./-]*\.md\b", place)
+    if not name:
+        return "ссылка не называет документ: нужно, например, «architecture.md «Части»»"
+    path = project_root(workspace) / name.group()
+    if not path.is_file():
+        row = document_rows(workspace).get(name.group().lower(), ["", "", ""])
+        elsewhere = re.search(r"https?://", row[1]) or [found for found in re.findall(r"[\w-][\w.-]*\.\w+", row[1]) if found != path.name]
+        return "" if row[2].lower() == "создан" and elsewhere else f"документа {name.group()} нет: запиши здесь сам или «открытый вопрос, К-N»"
+    phrase = re.search(r"«([^»]+)»", place)
+    if not phrase:
+        return f"в {name.group()} не названо место: нужен заголовок или фраза оттуда в «кавычках»"
+    return "" if normalize(phrase.group(1)) in normalize(path.read_text(encoding="utf-8")) else f"в {name.group()} нет «{phrase.group(1)}»"
+
+
 def check_runbook(workspace):
-    """Файл есть — в нём все три части и ни одной незаполненной строки: неизвестное названо открытым вопросом."""
+    """Файл есть — в нём все части, ни одной пустой строки, у каждой сказано, откуда это известно, а ссылки ведут на место."""
     path = project_root(workspace) / RUNBOOK
     if not path.is_file():
         return []
     text = path.read_text(encoding="utf-8")
-    parts = {number: re.search(rf"(?ms)^## {SECTIONS[number - 1]}[ \t]*$(.*?)(?=^## |\Z)", text) for number in RUNBOOK_SECTIONS}
-    errors = [f"{RUNBOOK}: нет части «{SECTIONS[number - 1]}»" for number, part in parts.items() if not part]
-    for number, part in parts.items():
-        for line in part.group(1).splitlines() if part else []:
-            cells = [cell.strip() for cell in line.strip().strip("|").split("|")] if line.startswith("|") else []
-            if cells and any(not cell or re.search(r"<(?:\.\.\.|[а-яё«][^<>]*)>", cell, re.I) for cell in cells):
-                errors.append(f"{RUNBOOK}, «{SECTIONS[number - 1]}»: не заполнена строка «{cells[0]}»; не знаешь — «открытый вопрос, К-N»")
+    owner = re.search(r"(?m)^- Владелец:[ \t]*(\S.*)$", text)
+    errors = [] if owner and not owner.group(1).startswith("<") else [f"{RUNBOOK}: не назван владелец. Спроси человека; не знает — «открытый вопрос, К-N»"]
+    for part in RUNBOOK_PARTS:
+        found = re.search(rf"(?ms)^## {part}[ \t]*$(.*?)(?=^## |\Z)", text)
+        if not found:
+            errors.append(f"{RUNBOOK}: нет части «{part}»")
+            continue
+        facts = True
+        for line in found.group(1).splitlines():
+            if line.startswith("### "):
+                facts = False
+            if not line.startswith("|") or set(line) <= set("|-: "):
+                continue
+            cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+            where = f"{RUNBOOK}, «{part}», «{cells[0]}»"
+            if any(not cell or re.search(r"<(?:\.\.\.|[а-яё«]|[\w-]+\.md)[^<>]*>", cell, re.I) for cell in cells):
+                errors.append(f"{where}: строка не заполнена; не знаешь — «открытый вопрос, К-N»")
+            elif facts and cells[0] != "Что":
+                basis = cells[-1].lower()
+                if not basis.startswith(RUNBOOK_BASIS):
+                    errors.append(f"{where}: «Откуда известно» начни с одного из: {', '.join(RUNBOOK_BASIS)}")
+                elif basis.startswith("ссылка") and broken_link(workspace, cells[1]):
+                    errors.append(f"{where}: {broken_link(workspace, cells[1])}")
     return errors
 
 

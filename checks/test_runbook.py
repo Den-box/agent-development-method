@@ -7,10 +7,10 @@ from pathlib import Path
 METHOD = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(METHOD / "checks"), str(METHOD / "scripts")]
 
-from checks_core import RUNBOOK, RUNBOOK_SECTIONS, SECTIONS, check_project_map, check_runbook, missing_documents
+from checks_core import RUNBOOK, RUNBOOK_PARTS, RUNBOOK_SECTIONS, SECTIONS, check_project_map, check_runbook, missing_documents
 
 TEMPLATE = (METHOD / "templates" / RUNBOOK).read_text(encoding="utf-8")
-FILLED = "\n\n".join(f"## {SECTIONS[number - 1]}\n\n| Что | Как у вас | Откуда известно |\n|---|---|---|\n| Кто | Олег | сказал Саша, 2026-12-26 |\n| Копия | не известно | открытый вопрос, К-3 |" for number in RUNBOOK_SECTIONS)
+FILLED = "- Владелец: Олег\n\n" + "\n\n".join(f"## {part}\n\n| Что | Как у вас | Откуда известно |\n|---|---|---|\n| Кто | Олег | сказал Саша, 2026-12-26 |\n| Копия | не известно | открытый вопрос, К-3 |" for part in RUNBOOK_PARTS)
 
 
 class RunbookTest(unittest.TestCase):
@@ -35,14 +35,16 @@ class RunbookTest(unittest.TestCase):
         return [error for error in errors if RUNBOOK in error]
 
     def test_template_covers_three_sections_of_the_map(self):
-        for number in RUNBOOK_SECTIONS:
-            self.assertIn(f"\n## {SECTIONS[number - 1]}\n", TEMPLATE)
+        self.assertEqual([SECTIONS[number - 1] for number in RUNBOOK_SECTIONS], list(RUNBOOK_PARTS[1:]))
+        for part in RUNBOOK_PARTS:
+            self.assertIn(f"\n## {part}\n", TEMPLATE)
 
     def test_untouched_template_is_not_a_document(self):
         self.write(TEMPLATE)
         errors = check_runbook(self.init)
-        for number in RUNBOOK_SECTIONS:
-            self.assertTrue(any(f"«{SECTIONS[number - 1]}»: не заполнена" in error for error in errors))
+        self.assertIn("не назван владелец", errors[0])
+        rows = [line.split("|")[1].strip() for line in TEMPLATE.splitlines() if line.startswith("| ") and line.split("|")[1].strip() not in {"Что", "Как выглядит"}]
+        self.assertEqual(len(rows) + 1, len(errors), "каждая строка шаблона, а не только часть из них")
 
     def test_open_question_is_an_answer_and_empty_cell_is_not(self):
         self.assertEqual([], check_runbook(self.init))
@@ -51,6 +53,27 @@ class RunbookTest(unittest.TestCase):
         self.write(FILLED.replace("| Кто | Олег |", "| Кто |  |", 1))
         self.assertEqual(1, len(check_runbook(self.init)))
         self.write(FILLED.replace("Олег", "psql -d shop < dump.sql"))
+        self.assertEqual([], check_runbook(self.init))
+
+    def test_links_lead_to_a_real_place(self):
+        link = lambda place: FILLED.replace("| Кто | Олег | сказал Саша, 2026-12-26 |", f"| Части | {place} | ссылка |", 1)
+        self.write(link("architecture.md «Части»"))
+        self.assertIn("документа architecture.md нет", check_runbook(self.init)[0])
+        (self.project / "architecture.md").write_text("# Устройство\n\n## Части\n\nСервер и база\n", encoding="utf-8")
+        self.assertEqual([], check_runbook(self.init))
+        self.write(link("architecture.md «Очереди»"))
+        self.assertIn("в architecture.md нет «Очереди»", check_runbook(self.init)[0])
+        self.write(link("architecture.md"))
+        self.assertIn("не названо место", check_runbook(self.init)[0])
+        self.write(link("https://wiki.example.test/parts"))
+        self.assertEqual([], check_runbook(self.init))
+        self.write(link("там всё написано"))
+        self.assertIn("не называет документ", check_runbook(self.init)[0])
+
+    def test_basis_is_named(self):
+        self.write(FILLED.replace("сказал Саша, 2026-12-26", "наверное", 1))
+        self.assertIn("«Откуда известно» начни с одного из", check_runbook(self.init)[0])
+        self.write(FILLED.replace("| Кто | Олег | сказал Саша, 2026-12-26 |", "| Задачи по расписанию | нет | не нужно: ничего не запускается само |"))
         self.assertEqual([], check_runbook(self.init))
 
     def test_every_part_is_required(self):
