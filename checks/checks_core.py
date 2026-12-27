@@ -1,3 +1,4 @@
+import fnmatch
 import json
 import re
 import subprocess
@@ -29,9 +30,9 @@ SCALE_LAYERS = {
 EMAIL = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 PEM = re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----")
 PHONE = re.compile(r"(?<!\d)(?:\+7|8)[\s(]?\d{3}[)\s-]?\d{3}[\s-]?\d{2}[\s-]?\d{2}(?!\d)")
-CARD = re.compile(r"(?<![A-Za-z0-9])(?:\d[ -]?){13,19}(?![A-Za-z0-9])")
-INN = re.compile(r"(?<![A-Za-z0-9])\d{10}(?![A-Za-z0-9])|(?<![A-Za-z0-9])\d{12}(?![A-Za-z0-9])")
-SNILS = re.compile(r"(?<![A-Za-z0-9])\d{3}[\s-]?\d{3}[\s-]?\d{3}[\s-]?\d{2}(?![A-Za-z0-9])")
+CARD = re.compile(r"(?<![A-Za-z0-9.])(?:\d[ -]?){13,19}(?![A-Za-z0-9])")
+INN = re.compile(r"(?<![A-Za-z0-9.])\d{10}(?![A-Za-z0-9])|(?<![A-Za-z0-9.])\d{12}(?![A-Za-z0-9])")
+SNILS = re.compile(r"(?<![A-Za-z0-9.])\d{3}[\s-]?\d{3}[\s-]?\d{3}[\s-]?\d{2}(?![A-Za-z0-9])")
 QUESTION_IDS = [str(index) for index in range(1, 9)]
 STAGE_STEPS = {
     "after-a": ["0"],
@@ -314,31 +315,60 @@ def workspace_files(workspace):
                 yield path
 
 
+def is_sensitive_excluded(relative_path, exclude=()):
+    normalized = str(relative_path).replace("\\", "/")
+    return any(fnmatch.fnmatch(normalized, pattern) for pattern in exclude)
+
+
+def diff_sensitive_matches(diff_text, exclude=()):
+    findings = []
+    path = "<diff>"
+    line_number = 0
+    for line in diff_text.splitlines():
+        if line.startswith("diff --git "):
+            path = line.split(" b/")[-1]
+            line_number = 0
+        elif line.startswith("+") and not line.startswith("+++"):
+            line_number += 1
+            if is_sensitive_excluded(path, exclude):
+                continue
+            for match in sensitive_matches(line[1:], f"diff:{path}"):
+                kind = match.rsplit(":", 1)[-1]
+                findings.append(f"diff:{path}:{line_number}:{kind}")
+    return findings
+
+
 def read_text(path):
     data = path.read_bytes()
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return data.decode("utf-16", errors="replace")
     if b"\0" in data:
         return None
     return data.decode("utf-8", errors="replace")
 
 
-def check_sensitive(workspace, repo=None, base=None, history=False, include_workspace=True):
+def check_sensitive(workspace, repo=None, base=None, history=False, include_workspace=True, exclude=None):
     findings = []
     workspace = Path(workspace)
     if repo is None and history:
         if not (workspace / ".git").exists():
             raise ValueError(f"история не проверена: {workspace} — не корень git-репозитория; передай корень или --repo")
         repo = workspace
-    expected = load_json(workspace / "mode.json", {}).get("expected_author", {})
+    mode = load_json(workspace / "mode.json", {})
+    expected = mode.get("expected_author", {})
     allowed_email = expected.get("email")
+    excluded = tuple(mode.get("sensitive_exclude", [])) if exclude is None else tuple(exclude)
     if include_workspace:
         for path in workspace_files(workspace):
+            relative = path.relative_to(workspace)
+            if is_sensitive_excluded(relative, excluded):
+                continue
             text = read_text(path)
             if text is not None:
-                findings.extend(sensitive_matches(text, str(path.relative_to(workspace)), allowed_email))
+                findings.extend(sensitive_matches(text, str(relative), allowed_email))
     if repo and base:
         diff = subprocess.run(["git", "-C", str(repo), "diff", "--unified=0", f"{base}...HEAD"], capture_output=True, encoding="utf-8", errors="replace", check=True).stdout
-        added = "\n".join(line[1:] for line in diff.splitlines() if line.startswith("+") and not line.startswith("+++"))
-        findings.extend(sensitive_matches(added, "diff"))
+        findings.extend(diff_sensitive_matches(diff, excluded))
     if repo and history:
         log = subprocess.run(["git", "-C", str(repo), "log", "-p", "--all"], capture_output=True, encoding="utf-8", errors="replace")
         if log.returncode != 0:
@@ -727,13 +757,15 @@ def run_checks(workspace, stage="package", repo=None, base=None, history=False, 
         checks["tests"] = check_tests(workspace, repo, base)
     if stage != "init":
         checks["steps"] = check_steps(workspace, stage)
-    workspace_findings = check_sensitive(workspace)
+    sensitive_exclude = tuple(load_json(workspace / "mode.json", {}).get("sensitive_exclude", []))
+    workspace_findings = check_sensitive(workspace, exclude=sensitive_exclude)
     project_findings = check_sensitive(
         repo,
         repo,
         None if stage == "init" else base,
         history if stage == "init" else False,
         include_workspace=stage == "init",
+        exclude=sensitive_exclude,
     ) if repo else []
     sensitive_findings = workspace_findings + project_findings
     checks["sensitive"] = workspace_findings if stage == "init" else sensitive_findings
