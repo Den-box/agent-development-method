@@ -29,6 +29,7 @@ NONE = re.compile(r"нет\b[\s:,.—–-]*(.*)", re.I | re.S)
 BY_HAND, REPOSITORY = "руками", "репозиторий проекта"
 TEAM = "Документ ведёт команда"  # заголовок templates/team-document.md
 LINK = re.compile(r"https?://")
+COPIED = "acceptance_tests/"  # сюда checks/test_runner.py кладёт тесты задачи на время прогона
 
 
 # ---------- номера и таблица ----------
@@ -210,6 +211,7 @@ def find_test(workspace, repo, test):
     """Файл с этим тестом: в репозитории проекта или в папке задачи. Нет — None."""
     place, _, name = test.partition("::")
     wanted = name.split("::")[-1].split("[")[0].strip()
+    place = place.removeprefix(COPIED)
     for root in (repo, workspace, Path(workspace) / "tests"):
         path = Path(root) / place if root else None
         if path and wanted and path.is_file() and wanted in path.read_text(encoding="utf-8", errors="replace"):

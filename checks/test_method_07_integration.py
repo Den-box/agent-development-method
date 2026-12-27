@@ -49,8 +49,8 @@ class Method07IntegrationTest(unittest.TestCase):
         (self.workspace / "task.md").write_text(filled_card(**{"Готово, когда": "поле сохраняется"}), encoding="utf-8")
         pass_ask(self.workspace)
         (self.workspace / "requirements.json").write_text(json.dumps([
-            {"id": "T-1", "source": "Добавь поле", "criterion": "Поле сохраняется", "result": "Поле добавлено"},
-            {"id": "T-2", "source": "Напиши тесты", "criterion": "Тесты покрывают поле", "result": "Тесты добавлены"},
+            {"id": "T-1", "source": "Добавь поле", "criterion": "Поле сохраняется", "result": "Поле добавлено", "trace": "ФТ-1", "test": "acceptance_tests/test_main.py::test_code"},
+            {"id": "T-2", "source": "Напиши тесты", "criterion": "Тесты покрывают поле", "result": "Тесты добавлены", "trace": "нет: это сами тесты"},
         ], ensure_ascii=False), encoding="utf-8")
         (self.workspace / "package.md").write_text("T-1: поле добавлено. T-2: тесты добавлены.", encoding="utf-8")
         (self.workspace / "mode.json").write_text(json.dumps({
@@ -63,6 +63,12 @@ class Method07IntegrationTest(unittest.TestCase):
             "files": ["main.py"],
         }, ensure_ascii=False), encoding="utf-8")
         (self.workspace / "storage.json").write_text(json.dumps({"remote": "", "decision": "разрешаю локально", "approved_by": "owner", "approved_at": "2026-12-23"}, ensure_ascii=False), encoding="utf-8")
+        project = self.workspace.parent.parent
+        (project / "vision.md").write_text("Ц-1 (решение) Не терять слова клиента\n", encoding="utf-8")
+        (project / "product.md").write_text("### С-1. Клиент оставляет комментарий\n", encoding="utf-8")
+        (project / "spec.md").write_text("### ФТ-1. Поле комментария\n", encoding="utf-8")
+        for name, what, above in (("Ц-1", "Не терять слова клиента", ()), ("С-1", "Клиент оставляет комментарий", ("--from", "Ц-1")), ("ФТ-1", "Поле комментария", ("--from", "С-1"))):
+            self.run_checks("trace", self.workspace, "--add", name, "--what", what, *above)
         self.run_checks("holes", self.workspace)
         self.run_checks("next", self.workspace, "--stage", "after-a", "--repo", self.repo, "--base", self.base)
 
@@ -74,7 +80,7 @@ class Method07IntegrationTest(unittest.TestCase):
 
     def add_acceptance_test(self):
         (self.workspace / "tests" / "test_main.py").write_text(
-            "from pathlib import Path\ntext = Path('main.py').read_text()\nassert 'code' in text\n",
+            "from pathlib import Path\n\ndef test_code():\n    assert 'code' in Path('main.py').read_text()\n\ntest_code()\n",
             encoding="utf-8",
         )
         self.run_method("scripts/check_test_tree.py", "snapshot", self.workspace / "tests", self.workspace / "test-manifest.json")
@@ -103,6 +109,9 @@ class Method07IntegrationTest(unittest.TestCase):
         self.review()
         self.run_checks("next", self.workspace, "--stage", "package", "--repo", self.repo, "--base", self.base)
         self.run_checks("merge-gate", self.workspace, "--repo", self.repo, "--base", self.base)
+        chain = self.run_checks("trace", self.workspace, "--of", "main.py")
+        for part in ("Не терять слова клиента", "Клиент оставляет комментарий", "Поле комментария", self.head()[:8]):
+            self.assertIn(part, chain.stdout)
 
     def test_documented_path_and_negative_cases(self):
         self.complete()

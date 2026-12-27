@@ -20,8 +20,8 @@ class ChecksTest(unittest.TestCase):
         self.workspace.mkdir()
         (self.workspace / "request.txt").write_text("Добавь поле комментария. Напиши тесты.", encoding="utf-8")
         (self.workspace / "requirements.json").write_text(json.dumps([
-            {"id": "T-1", "source": "Добавь поле комментария", "result": "Поле и миграция готовы"},
-            {"id": "T-2", "source": "Напиши тесты", "result": "Тесты добавлены"},
+            {"id": "T-1", "source": "Добавь поле комментария", "result": "Поле и миграция готовы", "trace": "нет: мелкая правка, правила не меняет"},
+            {"id": "T-2", "source": "Напиши тесты", "result": "Тесты добавлены", "trace": "нет: это сами тесты"},
         ], ensure_ascii=False), encoding="utf-8")
         (self.workspace / "package.md").write_text("T-1: поле готово. T-2: тесты зелёные.", encoding="utf-8")
         (self.workspace / "tests").mkdir()

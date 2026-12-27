@@ -9,6 +9,7 @@ from card_fixture import filled_card, pass_ask, review_text
 from checks_core import SECTIONS
 from onboarding import STAGES
 from orchestrator import next_stage, record_holes, record_step, scaffold, summary
+from tracing import add
 
 
 class OrchestratorTest(unittest.TestCase):
@@ -19,8 +20,8 @@ class OrchestratorTest(unittest.TestCase):
         pass_ask(self.workspace)
         (self.workspace / "request.txt").write_text("Добавь поле. Напиши тесты.", encoding="utf-8")
         (self.workspace / "requirements.json").write_text(json.dumps([
-            {"id": "T-1", "source": "Добавь поле", "criterion": "Поле сохраняется", "result": "Поле добавлено"},
-            {"id": "T-2", "source": "Напиши тесты", "criterion": "Тесты покрывают поле", "result": "Тесты добавлены"},
+            {"id": "T-1", "source": "Добавь поле", "criterion": "Поле сохраняется", "result": "Поле добавлено", "trace": "ФТ-1", "test": "tests/test_field.py::test_field"},
+            {"id": "T-2", "source": "Напиши тесты", "criterion": "Тесты покрывают поле", "result": "Тесты добавлены", "trace": "нет: это сами тесты"},
         ], ensure_ascii=False), encoding="utf-8")
         (self.workspace / "package.md").write_text("T-1: поле добавлено. T-2: тесты добавлены.", encoding="utf-8")
         (self.workspace / "evidence.json").write_text(json.dumps({
@@ -45,7 +46,9 @@ class OrchestratorTest(unittest.TestCase):
         rows = "\n".join(f"| {name} | {'API, источник' if name == 'Контракт' else 'источник'} | создан | проверено | подтверждено |" for name in documents)
         stages = "\n".join(f"| {number}. {name} | правило | {'пишет Саша, смотрит Павел' if number == 6 else 'роль'} | результат | есть |" for number, name in enumerate(SECTIONS, 1))
         (self.workspace / "AGENTS.md").write_text(f"## Важнее всего\n\n- Главные цели качества: 1. данные не теряются\n- Входы в систему: API\n- Важные данные: телефоны\n- Последняя поломка: не названо\n\n## Договорённости\n\n- Делаю сам: коммиты\n- Сначала спрашиваю: прод\n- Готовлю, отправляет человек: push\n- Никогда: чужие пароли\n- Кого спрашивать: владельца\n- Правила компании: своих правил нет\n- Согласовано: владелец, 2026-12-25\n\n## Карта документов\n\n{rows}\n\n## Процесс компании\n\n{stages}\n", encoding="utf-8")
-        (self.workspace / "tests" / "test_field.py").write_text("assert True\n", encoding="utf-8")
+        (self.workspace / "tests" / "test_field.py").write_text("def test_field():\n    assert True\n", encoding="utf-8")
+        (self.workspace / "spec.md").write_text("### ФТ-1. Поле\n", encoding="utf-8")
+        add(self.workspace, "ФТ-1", "Поле сохраняется", "нет: цель не назвали")
         write_snapshot(self.workspace / "tests", self.workspace / "test-manifest.json")
         self.repo = Path(self.temp.name) / "repo"
         self.repo.mkdir()
@@ -120,6 +123,7 @@ class OrchestratorTest(unittest.TestCase):
         review.write_text(review_text(head), encoding="utf-8")
         record_step(self.workspace, "J", review, self.repo, self.base)
         self.assertTrue(next_stage(self.workspace, "package", self.repo, self.base)["passed"])
+        self.assertIn(head[:8], (self.workspace / "trace.md").read_text(encoding="utf-8"), "код связан с требованием без участия модели")
         steps = json.loads((self.workspace / "steps.json").read_text(encoding="utf-8"))
         self.assertEqual("review.md", next(step for step in steps if step["step"] == "J")["evidence"])
         self.assertEqual(2, len(json.loads((self.workspace / "orchestration.json").read_text(encoding="utf-8"))["commits"]))
