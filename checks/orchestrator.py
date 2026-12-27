@@ -4,7 +4,7 @@ import shlex
 import subprocess
 from pathlib import Path
 
-from checks_core import AGREEMENT_FIELDS, SECTIONS, agreements, conflict_cards, conflict_texts, load_json, project_root, project_sections, run_checks, task_exceptions
+from checks_core import AGREEMENT_FIELDS, SECTIONS, agreements, check_sensitive, conflict_cards, conflict_texts, file_digest, load_json, project_root, project_sections, run_checks, task_exceptions
 from events import ask_to_record, show as show_events
 from onboarding import begin, straight_to_task, show
 from owners import nobody_reviews
@@ -183,10 +183,16 @@ def next_action(workspace, done, repo=None, base=None):
         return "Теперь можно писать тесты, потом код. После кода обязательно:\n" + command("next", workspace, "after-e", repo, base)
     if done == "after-e":
         schema = " и таблицей «Код и схема базы»: в задаче есть миграция" if repo and base and migrations(repo, base) else ""
-        return f"Дальше обязательно: ревью отдельной сессией по skills/review-and-accept/SKILL.md, отчёт с таблицей безопасности{schema} в review.md, затем:\n" + command("record-step", workspace, None, repo, base)
+        return (
+            "Дальше обязательно: независимое ревью. Подготовь черновик package.md, запусти рецензента отдельным агентом (субагентом) и передай ему только это:\n"
+            f"«Ты рецензент. Проверь задачу {workspace} по skills/review-and-accept/SKILL.md. Репозиторий {repo or '<репозиторий>'}, база {base or '<SHA>'}. Журнал и рассуждения автора не читай. "
+            f"Отчёт с таблицей безопасности{schema} напиши в {Path(workspace) / 'review.md'} и запиши его сам:\n{command('record-step', workspace, None, repo, base)}»\n"
+            f"Субагентов у тебя нет — попроси человека открыть новый чат в папке методики и написать «проверь {Path(workspace).name}». Носить тексты между чатами ему не нужно.\n"
+            "Отчёт не правь, даже если его не приняла проверка: это делает рецензент. Замечания исправь в коде, ответы на них — в review-reply.md рядом"
+        )
     if done == "J":
         question = ask_to_record(workspace)
-        return (f"Дальше обязательно: {question}\nПотом" if question else "Дальше обязательно:") + " оформи package.md и запусти:\n" + command("next", workspace, "package", repo, base)
+        return "Ты рецензент — на этом всё: скажи результат и где отчёт.\nТы автор — прочитай review.md. На доработку — исправь код и начни с after-e. Замечаний нет:\n" + (f"Дальше обязательно: {question}\nПотом" if question else "Дальше обязательно:") + " оформи package.md и запусти:\n" + command("next", workspace, "package", repo, base)
     if done == "package":
         alone = "\nКод в проекте никто не смотрит, скажи и это: «Ваш код никто не смотрит, решение о слиянии только за вами»." if nobody_reviews(workspace) else ""
         return f"Скажи человеку, что готово, что изменилось на карте проекта и что не проверено (текст — pipelines/change.md, шаг З).{alone}{for_human(workspace)}\nЗадачу можно отдавать разработчику. Перед слиянием или выкаткой обязательно:\n" + command("merge-gate", workspace, None, repo, base)
@@ -264,6 +270,8 @@ def record_step(workspace, step_id, evidence, repo=None, base=None):
             raise ValueError("Первая строка ревью должна содержать коммит HEAD")
         if errors := check_security(workspace, repo, base) + check_schema(workspace, repo, base):
             raise ValueError("отчёт ревью неполный.\n" + "\n".join(errors))
+        if secrets := [text for text in check_sensitive(workspace) if text.startswith(str(relative))]:
+            raise ValueError("в отчёте ревью видно то, чего там быть не должно: пароль, адрес с паролем или личные данные. Рецензент убирает это сам.\n" + "\n".join(secrets))
     steps_path = workspace / "steps.json"
     steps = json.loads(steps_path.read_text(encoding="utf-8"))
     for step in steps:
@@ -271,6 +279,7 @@ def record_step(workspace, step_id, evidence, repo=None, base=None):
             step["status"] = "done"
             step["evidence"] = str(relative)
             step["command"] = "independent-review"
+            step["report_sha256"] = file_digest(evidence_path)
             if repo and base:
                 step["sha"] = head or subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], encoding="utf-8", errors="replace").strip()
             break

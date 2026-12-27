@@ -1083,6 +1083,10 @@ def check_worktree(workspace, repo=None, base=None):
     return errors
 
 
+def file_digest(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
 def check_review_current(workspace, repo):
     if not repo:
         return ["Для сверки ревью с HEAD нужен repo"]
@@ -1093,6 +1097,9 @@ def check_review_current(workspace, repo):
     head = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], encoding="utf-8", errors="replace").strip()
     if review.get("sha") != head:
         return ["Нужна повторная проверка изменений: ревью записано на другой коммит"]
+    report = Path(workspace) / str(review.get("evidence", ""))
+    if review.get("report_sha256") and (not report.is_file() or file_digest(report) != review["report_sha256"]):
+        return [f"Отчёт {report.name} изменили после того, как рецензент его записал. Автор отчёт не правит: пусть рецензент проверит его и запишет заново через record-step J. Ответы на замечания — в review-reply.md"]
     return []
 
 

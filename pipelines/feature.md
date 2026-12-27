@@ -63,7 +63,7 @@ python3 checks/run.py next projects/<проект>/tasks/<задача>/ --stage
 
 ```bash
 python3 checks/run.py next projects/<проект>/tasks/<задача>/ --stage after-e --repo <репозиторий> --base <SHA>
-# независимое ревью отдельной сессией, отчёт в review.md
+# рецензент — отдельный агент: пишет review.md и сам запускает эту команду
 python3 checks/run.py record-step projects/<проект>/tasks/<задача>/ J projects/<проект>/tasks/<задача>/review.md --repo <репозиторий> --base <SHA>
 python3 checks/run.py next projects/<проект>/tasks/<задача>/ --stage package --repo <репозиторий> --base <SHA>
 ```

@@ -282,7 +282,7 @@ python3 checks/run.py trace projects/<проект>/tasks/<задача>/ --add 
 python3 checks/run.py next projects/<проект>/tasks/<задача>/ --stage after-a --repo <репозиторий> --base <SHA>
 ```
 
-**8. Тесты, потом код, потом ревью — обязательный этап.** Работай по своему пайплайну: новая фича — [pipelines/feature.md](pipelines/feature.md), остальное — [pipelines/change.md](pipelines/change.md). После кода — проверка, затем отдельная сессия по `skills/review-and-accept/SKILL.md`, отчёт — в `review.md`:
+**8. Тесты, потом код, потом ревью — обязательный этап.** Работай по своему пайплайну: новая фича — [pipelines/feature.md](pipelines/feature.md), остальное — [pipelines/change.md](pipelines/change.md). После кода — проверка, она напечатает готовое поручение рецензенту. Рецензента запусти сам отдельным агентом: он проверяет по `skills/review-and-accept/SKILL.md`, пишет `review.md` и сам его записывает. Отдельных агентов в твоей среде нет — попроси человека открыть новый чат в папке методики и написать «проверь <задачу>». Отчёт рецензента не правь:
 
 ```bash
 python3 checks/run.py next projects/<проект>/tasks/<задача>/ --stage after-e --repo <репозиторий> --base <SHA>

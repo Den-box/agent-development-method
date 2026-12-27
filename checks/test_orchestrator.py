@@ -8,7 +8,7 @@ from check_test_tree import write_snapshot
 from card_fixture import filled_card, pass_ask, review_text
 from checks_core import SECTIONS
 from onboarding import STAGES
-from orchestrator import next_stage, record_holes, record_step, scaffold, summary
+from orchestrator import next_action, next_stage, record_holes, record_step, scaffold, summary
 from tracing import add
 
 
@@ -144,6 +144,39 @@ class OrchestratorTest(unittest.TestCase):
         record_step(self.workspace, "J", review, self.repo, self.base)
         result = next_stage(self.workspace, "package", self.repo, self.base)
         self.assertTrue(next(check for check in result["checks"] if check["name"] == "security")["passed"])
+
+    def test_reviewer_is_started_by_the_agent_and_owns_the_report(self):
+        for stage in ("init", "after-a", "after-e"):
+            next_stage(self.workspace, stage, self.repo, self.base)
+        order = next_action(self.workspace, "after-e", self.repo, self.base)
+        for words in ("запусти рецензента отдельным агентом (субагентом)", "запиши его сам", "record-step", self.base, "Субагентов у тебя нет — попроси человека открыть новый чат", "Отчёт не правь"):
+            self.assertIn(words, order)
+        self.assertNotIn("Код и схема базы", order)
+        self.assertIn("Ты рецензент — на этом всё", next_action(self.workspace, "J", self.repo, self.base))
+        review = self.workspace / "review.md"
+        review.write_text(review_text(self.base) + "\nБаза: postgres://shop:Kx81mQz7@db.example.test/shop\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "Рецензент убирает это сам"):
+            record_step(self.workspace, "J", review, self.repo, self.base)
+        review.write_text(review_text(self.base), encoding="utf-8")
+        record_step(self.workspace, "J", review, self.repo, self.base)
+        self.assertTrue(next_stage(self.workspace, "package", self.repo, self.base)["passed"])
+        review.write_text(review_text(self.base).replace("пройдено", "неприменимо"), encoding="utf-8")
+        result = next_stage(self.workspace, "package", self.repo, self.base)
+        self.assertTrue(any("Автор отчёт не правит" in error for check in result["checks"] for error in check["errors"]))
+        record_step(self.workspace, "J", review, self.repo, self.base)
+        self.assertTrue(next_stage(self.workspace, "package", self.repo, self.base)["passed"])
+
+    def test_migration_is_named_in_the_order_to_the_reviewer(self):
+        (self.repo / "migrations").mkdir()
+        (self.repo / "migrations" / "0002.py").write_text("x = 1\n", encoding="utf-8")
+        subprocess.run(["git", "add", "migrations"], cwd=self.repo, check=True)
+        subprocess.run(["git", "commit", "-qm", "Migration"], cwd=self.repo, check=True)
+        self.assertIn("таблицей «Код и схема базы»", next_action(self.workspace, "after-e", self.repo, self.base))
+        review = self.workspace / "review.md"
+        head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.repo, text=True).strip()
+        review.write_text(review_text(head), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "В задаче миграция: migrations/0002.py"):
+            record_step(self.workspace, "J", review, self.repo, self.base)
 
     def test_code_change_after_review_fails(self):
         for stage in ("init", "after-a", "after-e"):
