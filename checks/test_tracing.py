@@ -244,6 +244,15 @@ class ViewTest(TracingTest):
         self.assertEqual(["ФТ-2", "ФТ-11", "Н-1"], found["Есть в spec.md, а связи нет"])
         self.assertNotIn("Цель, а метрики нет", found)
 
+    def test_gaps_on_screen_keep_the_number(self):
+        self.chain()
+        add(self.project, "ФТ-2", "Повтор не ошибка", "нет: цель не назвали")
+        path = self.project / "trace.md"
+        path.write_text(path.read_text(encoding="utf-8").replace("| Отмена не позже часа | С-1 |", "| Отмена не позже часа | С-9 |"), encoding="utf-8")
+        screen = show(self.project)
+        self.assertIn("ФТ-2 (цель не назвали)", screen)
+        self.assertIn("ФТ-1 → С-9", screen)
+
     def test_whole_chain_down_to_watching_has_no_gap(self):
         self.chain()
         for name, text in DOCUMENTS.items():

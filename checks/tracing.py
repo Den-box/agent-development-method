@@ -372,7 +372,8 @@ def search(rows, query):
 
 def shown(name):
     """«тест tests/a.py::b» на экране — просто имя теста, «код cancel» — имя задачи."""
-    return name.split(" ", 1)[1] if " " in name else name
+    word, _, rest = name.partition(" ")
+    return rest if rest and word in KINDS else name
 
 
 def lines(rows, names, links=True):
