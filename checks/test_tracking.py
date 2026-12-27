@@ -12,7 +12,7 @@ sys.path.insert(0, str(METHOD / "checks"))
 sys.path.insert(0, str(METHOD / "scripts"))
 
 from checks_core import ABOUT, CARD_FIELDS, OLD_SECTIONS, SCALE_LAYERS, SECTIONS
-from tracking import DIVE, FACTS, HEADERS, LEVELS, STATUSES, TASK_DIVE, check_levels, layers_report, read_index, read_table, sections_for, table
+from tracking import DIVE, FACTS, HEADERS, LEVELS, STATUSES, TASK_DIVE, check_levels, epic_progress, layers_report, next_mark, read_index, read_table, sections_for, table
 
 LINK = "https://docs.example.test/page"
 FOUND_AT = ("--elsewhere", "да, main.py", "--access", "да, main.py", "--refusal", "да, main.py", "--tests", "да, test.py", "--why", "да, README")
@@ -206,8 +206,10 @@ class TrackingTest(unittest.TestCase):
         self.dive()
         self.answer(yes=(4,))
         self.ok("levels", self.task)
+        for words in ("не нужно", "Не задевает.", "нет изменений", "не нужно для этой задачи", "наблюдение не требуется"):
+            self.refuse("назови причину", "mark", self.task, "Наблюдение", "--skip", words)
         for name in ("Стенд и приёмка", "Выкатка", "Наблюдение", "Сопровождение"):
-            self.ok("mark", self.task, name, "--skip", "не меняется")
+            self.ok("mark", self.task, name, "--skip", "не меняется: правка только в тексте ошибки")
         self.read_layer("Требования")
         self.ok("mark", self.task, "Меняет функции", "--result", "ФТ-3. Отмена заказа")
         self.ok("mark", self.task, "ФТ-3 С1-С13", "--skip", "проверяется только уровень")
@@ -318,16 +320,57 @@ class TrackingTest(unittest.TestCase):
         self.refuse("нет части", "start", self.tasks / "other", "--epic", "cancel")
         self.ok("start", self.tasks / "check", "--epic", "cancel")
         self.assertEqual("готово", self.state("Таск или эпик", self.tasks / "check")[1])
-        self.assertIn("идёт после «Отмена с проверкой»", self.ok("start", self.tasks / "page", "--epic", "cancel"))
+        self.refuse("«Страница» идёт после «Отмена с проверкой», а ту человек ещё не принял: сейчас «анализ»", "start", self.tasks / "page", "--epic", "cancel")
+        self.assertFalse((self.tasks / "page").exists())
         self.ok("status", self.tasks / "refund", "отложено", "--next", "решил Саша, 2026-12-25")
         self.assertIn("3. Возврат денег — отложено, решил Саша, 2026-12-25", self.ok("tasks", self.project))
         self.refuse("Это эпик", "next", self.task, "--stage", "ask")
         self.refuse("части ещё не готовы: Отмена с проверкой, Страница", "mark", self.task, "Все части вместе", "--result", "прошёл", "--where", "протокол")
         self.refuse("только после итога", "status", self.tasks / "check", "слита")
         self.refuse("эпик закрывает отметка", "status", self.task, "закрыта")
-        self.finish("check", "page")
+        self.finish("check")
+        self.ok("start", self.tasks / "page", "--epic", "cancel")
+        self.finish("page")
+        for name in ("check", "page"):
+            self.ok("status", self.tasks / name, "у разработчика")
+        self.assertIn("принято 0 из 3, у вас на проверке 2", self.ok("tasks", self.project))
+        self.refuse("человек ещё не принял: Отмена с проверкой, Страница", "mark", self.task, "Все части вместе", "--result", "прошёл", "--where", "протокол")
+        self.ok("status", self.tasks / "check", "слита")
+        self.ok("status", self.tasks / "page", "MR открыт")
+        self.refuse("человек ещё не принял: Страница", "mark", self.task, "Все части вместе", "--result", "прошёл", "--where", "протокол")
+        self.ok("status", self.tasks / "page", "слита")
         self.assertIn("Эпик закрыт", self.ok("mark", self.task, "Все части вместе", "--result", "прошёл путь", "--where", "протокол"))
         self.assertIn("Эпик: Отмена заказа — закрыт", self.ok("tasks", self.project))
+
+    def test_dependent_part_waits_for_acceptance_and_free_one_does_not(self):
+        self.split()
+        self.agree()
+        self.ok("start", self.tasks / "check", "--epic", "cancel")
+        self.finish("check")
+        self.ok("status", self.tasks / "check", "у разработчика")
+        offered = epic_progress(self.tasks / "check")[0]
+        self.assertIn("принято 0 из 3, у вас на проверке 1. Покажи список и спроси про следующую часть: «Возврат денег»", offered)
+        self.refuse("Можно взять: Возврат денег", "start", self.tasks / "page", "--epic", "cancel")
+        self.ok("start", self.tasks / "refund", "--epic", "cancel")
+        self.finish("refund")
+        held = epic_progress(self.tasks / "refund")[0]
+        self.assertIn("Следующие части опираются на то, что у него на проверке: Страница", held)
+        self.assertIn("tasks/check слита --who", held)
+        self.refuse("которые можно взять сейчас, нет", "start", self.tasks / "page", "--epic", "cancel")
+        self.ok("status", self.tasks / "check", "слита")
+        self.assertIn("«Страница»", epic_progress(self.tasks / "check")[0])
+        self.ok("start", self.tasks / "page", "--epic", "cancel")
+        self.finish("page")
+        self.assertIn("Пройди весь путь целиком", epic_progress(self.tasks / "page")[0])
+
+    def test_part_waiting_for_a_postponed_one_is_shown_to_the_human(self):
+        self.split()
+        self.agree()
+        self.ok("status", self.tasks / "check", "отложено", "--next", "решил Саша, 2026-12-26")
+        self.ok("start", self.tasks / "refund", "--epic", "cancel")
+        self.finish("refund")
+        self.assertIn("Ждут отложенную часть: Страница. Спроси человека", epic_progress(self.tasks / "refund")[0])
+        self.assertIn("покажи список командой tasks", next_mark(self.task))
 
     def test_part_added_later_needs_its_own_consent(self):
         self.split()
@@ -374,7 +417,7 @@ class TrackingTest(unittest.TestCase):
         self.assertIn("опиралась на «Отмена с проверкой», а ту отменили", self.ok("start", self.tasks / "page", "--epic", "cancel"))
         self.ok("start", self.tasks / "refund", "--epic", "cancel")
         self.finish("page", "refund")
-        self.assertIn("готово 2 из 2, отменено 1", self.ok("tasks", self.project))
+        self.assertIn("принято 2 из 2, отменено 1", self.ok("tasks", self.project))
         self.assertIn("Эпик закрыт", self.ok("mark", self.task, "Все части вместе", "--result", "прошёл путь", "--where", "протокол"))
 
     def test_epic_needs_look_and_at_least_two_parts(self):
@@ -399,7 +442,7 @@ class TrackingTest(unittest.TestCase):
         self.ok("levels", part)
         self.ok("mark", part, "Требования", "--result", "правила записаны", "--where", "spec.md")
         output = self.ok("tasks", self.project)
-        self.assertIn("Эпик: Отмена заказа — готово 0 из 3", output)
+        self.assertIn("Эпик: Отмена заказа — принято 0 из 3", output)
         self.assertIn("☑ Требования: правила записаны", output)
         self.assertIn("☐ Код и ревью", output)
         self.assertIn("2. Страница — в очереди, после части 1", output)

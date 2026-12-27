@@ -31,7 +31,7 @@ class EventsTest(unittest.TestCase):
         self.answer(yes=yes)
         self.ok("levels", self.task)
         for name in ("Стенд и приёмка", "Выкатка", "Наблюдение", "Сопровождение") if yes else ():
-            self.ok("mark", self.task, name, "--skip", "не меняется")
+            self.ok("mark", self.task, name, "--skip", "не меняется: правка только в тексте ошибки")
         if yes:
             self.read_layer("Требования")
 

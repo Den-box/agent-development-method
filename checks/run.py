@@ -13,7 +13,7 @@ from adr import begin_base
 from size import report
 from orchestrator import is_init, next_action, next_stage, project_map, record_holes, record_step, rules, start_task, stop_action
 from tracing import add as add_link, show as show_trace, show_of
-from tracking import agree, change_status, early_part, epic, in_work, judge, levels, mark, task_list
+from tracking import agree, canceled_base, change_status, epic, in_work, judge, levels, mark, task_list
 
 CHECK_NAMES = ("request", "tests", "steps", "sensitive", "invisible", "agents", "conflicts", "impact", "worktree", "environment_init", "storage_init", "work_mode", "code_before_a", "review_head", "package_impact", "project_map", "card", "agreements", "quality", "stages", "base_decisions", "answers", "dive", "levels", "events", "adr", "trace", "security", "reviewer", "runbook", "essentials", "ask")
 
@@ -135,8 +135,8 @@ def main():
             print(f"Рабочая папка создана: {workspace}" if is_init(workspace) else f"Карточка задачи создана: {workspace / 'task.md'}")
             if not is_init(workspace):
                 print(rules(workspace))
-                if early_part(workspace):
-                    print(early_part(workspace))
+                if canceled_base(workspace):
+                    print(canceled_base(workspace))
             print(next_action(workspace, "start"))
             return 0
         if args.command in {"rules", "map", "tasks"}:

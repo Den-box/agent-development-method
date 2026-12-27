@@ -31,10 +31,18 @@ STATUSES = (
     "стенд / приёмка", "готова к выкатке", "наблюдение", "закрыта",
 )
 WAITING = ("ждёт ответа", "ждёт «да»")
+# Итог отдан человеку: другую часть брать уже можно. Принял он её, только когда код слит, — до этого часть могут вернуть.
 READY = STATUSES[STATUSES.index("у разработчика"):]
+ACCEPTED = STATUSES[STATUSES.index("слита"):]
 # Решение человека не делать: сейчас или совсем.
 LATER_PART, CANCELED = "отложено", "отменена"
 IDLE = ("в очереди", LATER_PART, CANCELED)
+# Уровни после кода пропускают молча чаще всего: одного «не нужно» для них мало.
+REASONED = SECTIONS[7:11]
+BARE = re.compile(
+    r"\b(?:не|нет|без|нужн\w*|нужен|требу\w*|меня\w*|задева\w*|затрагива\w*|каса\w*|изменени\w*|для|в|на|и|задач\w*|уров\w*|эт\w*|его|е[её]|тут|здесь|там|нам|пока|ничего"
+    r"|наблюдени\w*|сопровождени\w*|выкатк\w*|стенд\w*|при[её]мк\w*)\b", re.I,
+)
 DATED = re.compile(r"\d{4}-\d{2}-\d{2}")
 INDEX_COLUMNS = ("Задача", "Статус", "Кого ждём", "Следующее действие", "Дата", "Эпик")
 
@@ -256,6 +264,8 @@ def mark(workspace, name, result=None, where=None, skip=None, need=None):
     elif need is not None:
         row[1:] = [OPEN, need, where or "—"]
     elif skip is not None:
+        if row[0] in REASONED and len(re.sub(r"[\W\d_]", "", BARE.sub("", skip))) < 8:
+            raise ValueError(f"«{row[0]}»: одного «не нужно» мало, назови причину. Например: «меняется только текст ошибки, новых событий нет»")
         row[1:] = [UNTOUCHED, skip, "—"]
     else:
         row[1:] = [CLOSED, result, where]
@@ -283,10 +293,15 @@ def mark_dive(workspace, row, result, where, skip, need):
     if row[0] == RESEARCH and not re.search(r"https?://", where) and not result.strip().lower().startswith("проверить не смог"):
         raise ValueError("у ресерча нужна ссылка на первоисточник в --where. Источник недоступен — напиши «проверить не смог: <почему>»")
     if row[0] == TOGETHER:
-        rest = [row_title(part) for part in parts(workspace) if part["Статус"] not in READY and part["Статус"] not in {LATER_PART, CANCELED}]
+        rest = [part for part in parts(workspace) if part["Статус"] not in {*ACCEPTED, LATER_PART, CANCELED}]
         if rest:
-            raise ValueError(f"части ещё не готовы: {', '.join(rest)}")
-        if not any(part["Статус"] in READY for part in parts(workspace)):
+            unfinished = [row_title(part) for part in rest if part["Статус"] not in READY]
+            looking = [row_title(part) for part in rest if part["Статус"] in READY]
+            raise ValueError("; ".join(filter(None, (
+                f"части ещё не готовы: {', '.join(unfinished)}" if unfinished else "",
+                f"человек ещё не принял: {', '.join(looking)}. Принял и слил — отметь: status <часть> слита" if looking else "",
+            ))))
+        if not any(part["Статус"] in ACCEPTED for part in parts(workspace)):
             raise ValueError("ни одна часть не готова: проверять вместе нечего. Эпик отложен, а больше не нужен — отмени его: status <эпик> отменена")
     row[1:] = [DONE, result, where or "—"]
 
@@ -624,22 +639,43 @@ def epic_of(workspace, given=None):
         part = next((row for row in read_table(epic_workspace / "task.md", PARTS) or [] if row[1].split(":")[0] == workspace.name), None)
         if not part or not DATED.search(part[3]):
             raise ValueError("человек ещё не согласился с этой частью. Покажи части, дождись ответа и запиши его:\n" + call("epic", epic_workspace, "--agreed '<кто согласился, ГГГГ-ММ-ДД>'"))
+        earlier = held_by(epic_workspace, workspace.name)
+        if earlier and row["Статус"] in IDLE:
+            raise ValueError(
+                f"«{row_title(row)}» идёт после «{row_title(earlier)}», а ту человек ещё не принял: сейчас «{earlier['Статус']}». Сначала закончи её: "
+                "изменится она — переделывать придётся обе. " + free_parts(epic_workspace)
+            )
     return name
 
 
-def early_part(workspace):
-    """Предупреждение, если часть взяли раньше той, на которую она опирается."""
+def free_parts(epic_workspace):
+    """Что из очереди можно взять сейчас."""
+    free = [row_title(part) for part in parts(epic_workspace) if part["Статус"] == "в очереди" and not held_by(epic_workspace, row_name(part))]
+    return f"Можно взять: {', '.join(free)}" if free else "Других частей, которые можно взять сейчас, нет. Скажи об этом человеку"
+
+
+def leans_on(epic_workspace, name):
+    """Строка части, после которой идёт эта; None — часть ни на что не опирается."""
+    after = next((row[2] for row in read_table(Path(epic_workspace) / "task.md", PARTS) or [] if row[1].split(":")[0] == name), "—")
+    return find_row(project_root(epic_workspace), after) if after != "—" else None
+
+
+def held_by(epic_workspace, name):
+    """Часть, из-за которой эту брать рано: человек её ещё не принял. Отменённая не держит."""
+    earlier = leans_on(epic_workspace, name)
+    return earlier if earlier and earlier["Статус"] not in {*ACCEPTED, CANCELED} else None
+
+
+def canceled_base(workspace):
+    """Предупреждение: часть, на которую опиралась эта, отменили."""
     workspace = Path(workspace)
-    project = project_root(workspace)
-    row = find_row(project, workspace.name)
+    row = find_row(project_root(workspace), workspace.name)
     if not row or row["Эпик"] == "—":
         return ""
-    for _, part, after, _ in read_table(project / "tasks" / row["Эпик"] / "task.md", PARTS) or []:
-        if part.split(":")[0] == workspace.name and after != "—" and find_row(project, after)["Статус"] == CANCELED:
-            return f"Внимание: эта часть опиралась на «{row_title(find_row(project, after))}», а ту отменили. Спроси человека, нужна ли она теперь"
-        if part.split(":")[0] == workspace.name and after != "—" and find_row(project, after)["Статус"] not in READY:
-            return f"Внимание: эта часть идёт после «{row_title(find_row(project, after))}», а та ещё не готова. Скажи об этом человеку"
-    return ""
+    earlier = leans_on(workspace.parent / row["Эпик"], workspace.name)
+    if not earlier or earlier["Статус"] != CANCELED:
+        return ""
+    return f"Внимание: эта часть опиралась на «{row_title(earlier)}», а ту отменили. Спроси человека, нужна ли она теперь"
 
 
 # --- переходы
@@ -701,6 +737,14 @@ def canceled(every):
     return f", отменено {number}" if number else ""
 
 
+def counted(every):
+    """Сколько частей принято; отданные человеку названы отдельно: он ещё может их вернуть."""
+    accepted = sum(part["Статус"] in ACCEPTED for part in every)
+    looking = sum(part["Статус"] in READY for part in every) - accepted
+    needed = sum(part["Статус"] != CANCELED for part in every)
+    return f"принято {accepted} из {needed}" + (f", у вас на проверке {looking}" if looking else "") + canceled(every)
+
+
 def epic_progress(workspace):
     row = find_row(project_root(workspace), Path(workspace).name)
     if not row or row["Эпик"] == "—":
@@ -708,13 +752,20 @@ def epic_progress(workspace):
     name = row["Эпик"]
     epic_workspace = Path(workspace).parent / name
     every = parts(epic_workspace)
-    left = [part for part in every if part["Статус"] not in READY]
-    waiting = [part for part in left if part["Статус"] not in {LATER_PART, CANCELED}]
-    needed = [part for part in every if part["Статус"] != CANCELED]
-    set_row(project_root(workspace), name, status="ждёт ответа", who="человек", action="выбрать следующую часть" if waiting else "проверить все части вместе")
-    line = f"Эпик «{epic_title(epic_workspace)}»: готово {len(every) - len(left)} из {len(needed)}{canceled(every)}. "
+    waiting = [part for part in every if part["Статус"] not in {*READY, LATER_PART, CANCELED}]
+    looking = [part for part in every if part["Статус"] in READY and part["Статус"] not in ACCEPTED]
+    free = [part for part in waiting if not held_by(epic_workspace, row_name(part))]
+    action = "выбрать следующую часть" if free else "принять части" if looking else "решить про ждущие части" if waiting else "проверить все части вместе"
+    set_row(project_root(workspace), name, status="ждёт ответа", who="человек", action=action)
+    line = f"Эпик «{epic_title(epic_workspace)}»: {counted(every)}. "
+    if free:
+        return [line + f"Покажи список и спроси про следующую часть: «{row_title(free[0])}»"]
+    if looking:
+        held = f"Следующие части опираются на то, что у него на проверке: {', '.join(row_title(part) for part in waiting)}. " if waiting else ""
+        return [line + f"{held}Эпик открыт, пока человек не примет все части. Ждут его: {', '.join(row_title(part) for part in looking)}. Принял и слил — отметь:\n"
+                + call("status", epic_workspace.parent / row_name(looking[0]), "слита --who '<кто>' --next '<что дальше>'")]
     if waiting:
-        return [line + f"Покажи список и спроси про следующую часть: «{row_title(waiting[0])}»"]
+        return [line + f"Ждут отложенную часть: {', '.join(row_title(part) for part in waiting)}. Спроси человека, что с ними делать"]
     return [line + "Пройди весь путь целиком и отметь:\n" + call("mark", epic_workspace, f"'{TOGETHER}' --result '<что прошёл>' --where '<команда, протокол или кто принял>'")]
 
 
@@ -750,11 +801,10 @@ def describe(project, row, number):
     return lines
 
 
-def epic_state(row, every, ready):
+def epic_state(row, every):
     if row["Статус"] == CANCELED:
         return f"отменён, {row['Следующее действие']}"
-    needed = sum(part["Статус"] != CANCELED for part in every)
-    return "закрыт" if row["Статус"] == "закрыта" else f"готово {ready} из {needed}{canceled(every)}"
+    return "закрыт" if row["Статус"] == "закрыта" else counted(every)
 
 
 def task_list(project):
@@ -767,8 +817,7 @@ def task_list(project):
     lines = []
     for row in epics:
         every = [part for part in rows if part["Эпик"] == row_name(row)]
-        ready = sum(part["Статус"] in READY for part in every)
-        lines.append(f"Эпик: {row_title(row)} — {epic_state(row, every, ready)}")
+        lines.append(f"Эпик: {row_title(row)} — {epic_state(row, every)}")
         for number, part in enumerate(every, 1):
             earlier = {f"после {row_name(other)}": f"после части {position}" for position, other in enumerate(every, 1)}
             shown = {**part, "Следующее действие": earlier.get(part["Следующее действие"], part["Следующее действие"])}
@@ -830,7 +879,7 @@ def next_mark(workspace):
                 f"Дальше обязательно: покажи человеку части и порядок (текст — pipelines/change.md, А3) и дождись согласия. Ждут согласия: {', '.join(waiting)}. Согласился — запиши:\n"
                 + call("epic", workspace, "--agreed '<кто согласился, ГГГГ-ММ-ДД>'")
             )
-        queued = next((row for row in parts(workspace) if row["Статус"] == "в очереди"), None)
+        queued = next((row for row in parts(workspace) if row["Статус"] == "в очереди" and not held_by(workspace, row_name(row))), None)
         if queued:
             return "Дальше: возьми часть:\n" + call("start", Path(workspace).parent / row_name(queued), f"--epic {Path(workspace).name}")
         return "Дальше: покажи список командой tasks"
