@@ -7,6 +7,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from red import why_not_red
+
 
 def sanitize(output, paths):
     for path in paths:
@@ -70,6 +72,9 @@ def main():
     args.out.write_text(json.dumps(evidence, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     for run in evidence[args.result]:
         print(f"exit={run['exit_code']}; sha={run['sha']}; {run['output']}")
+    if args.result == "red" and (reason := why_not_red(evidence["red"][-1], evidence.get("change_type", "new"))):
+        print(f"Красный НЕ ЗАСЧИТАН: {reason}")
+        return 2
     return 0 if evidence[args.result][-1]["exit_code"] == 0 else 1
 
 

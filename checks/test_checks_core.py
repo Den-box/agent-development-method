@@ -10,7 +10,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
 from check_test_tree import write_snapshot
-from checks_core import SCALE_LAYERS, SECTIONS, check_agents, check_conflicts, check_impact, check_invisible, check_package_impact, check_project_map, check_request, check_sensitive, check_steps, check_storage_init, check_tests, run_checks
+from checks_core import SCALE_LAYERS, SECTIONS, check_agents, check_conflicts, check_impact, check_invisible, check_package_impact, check_project_map, check_request, check_sensitive, has_secret, check_steps, check_storage_init, check_tests, run_checks
 
 
 class ChecksTest(unittest.TestCase):
@@ -72,6 +72,30 @@ class ChecksTest(unittest.TestCase):
     def test_red_and_manifest_pass(self):
         self.write_valid_evidence()
         self.assertEqual([], check_tests(self.workspace, self.repo, self.base))
+
+    def test_red_may_lie_on_an_empty_stub_but_not_on_the_solution(self):
+        def red(sha, output="assert None == 'отменён'"):
+            self.write_valid_evidence()
+            path = self.workspace / "evidence.json"
+            evidence = json.loads(path.read_text(encoding="utf-8"))
+            evidence["red"][0] |= {"sha": sha, "output": output}
+            path.write_text(json.dumps(evidence, ensure_ascii=False), encoding="utf-8")
+            return check_tests(self.workspace, self.repo, self.base)
+
+        def commit(text):
+            (self.repo / "cancel.py").write_text(text, encoding="utf-8")
+            subprocess.run(["git", "add", "cancel.py"], cwd=self.repo, check=True)
+            subprocess.run(["git", "commit", "-qm", "Cancel"], cwd=self.repo, check=True)
+            return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.repo, text=True).strip()
+
+        stub = commit("def cancel(order):\n    return None\n")
+        self.assertTrue(any("SHA не совпадает" in error for error in red(stub)), "на последнем коммите красного быть не может")
+        head = commit("def cancel(order):\n    return 'отменён'\n")
+        self.assertEqual([], red(stub))
+        self.assertTrue(any("SHA не совпадает" in error for error in red(head)))
+        error, = red(self.base, "ModuleNotFoundError: No module named 'cancel'")
+        self.assertIn("не засчитан", error)
+        self.assertIn("пустую заготовку", error)
 
     def test_missing_red_fails(self):
         (self.workspace / "evidence.json").write_text(json.dumps({"change_type": "new", "red": []}), encoding="utf-8")
@@ -197,6 +221,30 @@ class ChecksTest(unittest.TestCase):
         with mock.patch("checks_core.shutil.which", return_value="/bin/gitleaks"), mock.patch("checks_core.subprocess.run", side_effect=fake_run):
             findings = check_sensitive(self.workspace, self.repo, self.base)
         self.assertTrue(any("diff" in finding for finding in findings))
+
+    def test_secret_is_a_name_with_a_value(self):
+        for path, line in (
+            ("a.py", 'password = "qwerty123"'), ("a.py", "token: str = 'abc123'"), ("a.py", 'client(password="qwerty")'), ("a.py", 'if password == "qwerty123":'), ("a.js", "const apiKey = `sk123456`"),
+            ("a.go", 'password := "qwerty1"'), ("a.rb", ':password => "qwerty1"'), ("a.py", 'password = SecretStr("qwerty123")'), ("n.json", '{"token": "abc123"}'),
+            (".env", "TOKEN=abc123"), (".env.prod", "DB_PASSWORD=string"), (".env", "PASSWORD=ab(c12"), ("c.yml", "POSTGRES_PASSWORD: postgres"), ("n.md", "password: qwerty123"), ("Makefile", "password=qwerty"),
+        ):
+            self.assertTrue(has_secret(line, path), (path, line))
+
+    def test_name_without_a_value_is_not_a_secret(self):
+        for path, line in (
+            ("a.py", "def _hash(token: str) -> str:"), ("a.py", "token = secrets.token_urlsafe(32)"), ("a.py", "order_id, token = _order(session, age=5)"), ("a.py", "def f(token=None):"),
+            ("a.py", 'password = os.environ["DB_PASSWORD"]'), ("a.py", "password=password"), ("a.py", 'headers={"X-Token": "wrong-token"}'), ("a.ts", "password: string;"), ("a.go", 'Password string `json:"password"`'),
+            ("a.html", '<input type="password" name="password">'), ("a.tf", "password = var.db_password"), ("n.md", "`token = secrets.token_urlsafe(32)`"), ("n.md", "token: str"), ("n.md", "issue_token: токен один раз"),
+            (".env", "TOKEN=${NAME}"), ("c.yml", "token: ${{ secrets.GH }}"), ("ru.json", '"password": "Пароль"'),
+        ):
+            self.assertFalse(has_secret(line, path), (path, line))
+
+    def test_diff_is_read_file_by_file(self):
+        (self.repo / "login.py").write_text("token = make_token(user)\n", encoding="utf-8")
+        (self.repo / ".env").write_text("TOKEN=abc123\n", encoding="utf-8")
+        subprocess.run(["git", "add", "."], cwd=self.repo, check=True)
+        subprocess.run(["git", "commit", "-qm", "Login"], cwd=self.repo, check=True)
+        self.assertEqual(["diff .env:1:секрет"], check_sensitive(self.workspace, self.repo, self.base, include_workspace=False))
 
     def test_sensitive_skips_venv_and_node_modules(self):
         venv = self.workspace / ".venv" / "pkg.py"

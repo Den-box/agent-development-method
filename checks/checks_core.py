@@ -13,12 +13,23 @@ from datetime import date
 from pathlib import Path
 
 from check_test_tree import compare_snapshot
+from red import why_not_red
 
 OFFICE_SUFFIXES = {".docx", ".docm", ".xlsx", ".xlsm", ".pptx", ".odt", ".ods", ".odp"}
 UNREADABLE_SUFFIXES = {".pdf", ".doc", ".xls", ".ppt"}
 SENSITIVE_EXCLUDED_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"}
 AGENT_TERMS = re.compile(r"агент|методик|пакет|claude|gemini|codex|deepseek|kimi", re.IGNORECASE)
-SECRET_ASSIGNMENT = re.compile(r"(?i)(password|passwd|token|secret|api[_-]?key|private[_-]?key)\s*[:=]\s*([^\s#]+)")
+SECRET_NAME = r"(password|passwd|token|secret|api[_-]?key|private[_-]?key)"
+SECRET_ASSIGNMENT = re.compile(rf"(?i){SECRET_NAME}\s*[:=]\s*([^\s#]+)")
+# Имя и рядом строка в кавычках: password = "…", token: str = "…", {"token": "…"}.
+SECRET_LITERAL = re.compile(rf"""(?i){SECRET_NAME}["'\]]*\s*(?::\s*[\w\[\]|., ]+?=|:=|=>|={{1,3}}|:)\s*(?:secret\w*\()?[fbru]{{0,2}}(["'`])([^\s"'`]+)\2""")
+# В коде без кавычек стоит не значение, а выражение: token = make_token(), token: str.
+SOURCE_SUFFIXES = set(
+    ".py .pyi .js .jsx .mjs .cjs .ts .tsx .vue .svelte .html .java .kt .kts .scala .groovy .gradle .go .rs .rb .php .cs .fs .vb .swift .dart "
+    ".c .h .cc .cpp .hpp .m .ex .exs .erl .lua .r .jl .clj .sql .tf .tfvars .toml".split()
+)
+# То же самое в документах и журналах: вызов функции или название типа — не пароль.
+EXPRESSION = re.compile(r"(?i)^(?:[a-z_][\w.]*\(.*|(?:str|string|text|bool|boolean|int|integer|number|none|nil|undefined|true|false|optional|required|any)\b(?![\w-]).*)$")
 TRAILER = re.compile(r"(?i)[a-z]+(?:-[a-z]+)*-by:\s")
 URI_SECRET = re.compile(r"(?i)\b[a-z][a-z0-9+.-]*://([^\s:/@]+):([^\s/@]+)@([^\s]+)")
 SCALE_LAYERS = {
@@ -250,6 +261,12 @@ def check_steps(workspace, stage):
     return errors
 
 
+def between(repo, base, sha, head):
+    """Коммит ветки задачи до последнего: на нём лежит пустая заготовка, а решения ещё нет."""
+    is_ancestor = lambda old, new: subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", old, new], capture_output=True).returncode == 0
+    return sha != head and is_ancestor(base, sha) and is_ancestor(sha, head)
+
+
 def check_tests(workspace, repo=None, base=None):
     workspace = Path(workspace)
     evidence_path = workspace / "evidence.json"
@@ -282,6 +299,8 @@ def check_tests(workspace, repo=None, base=None):
                 errors.append(f"{label}: ожидался {'ненулевой' if expected_exit else 'нулевой'} код выхода")
             if key == "red" and not run.get("output"):
                 errors.append(f"{label}: нет вывода")
+            if key == "red" and run.get("exit_code") != 0 and (reason := why_not_red(run, change_type)):
+                errors.append(f"{label} не засчитан: {reason}")
             if not run.get("command"):
                 errors.append(f"{label}: нет команды")
             if run.get("recorded_by") != "orchestrator":
@@ -290,7 +309,7 @@ def check_tests(workspace, repo=None, base=None):
             commit = subprocess.run(["git", "-C", str(repo), "cat-file", "-e", f"{sha}^{{commit}}"], capture_output=True)
             if not sha or commit.returncode != 0:
                 errors.append(f"{label}: коммит {sha or 'не указан'} не существует")
-            elif sha != expected_sha:
+            elif sha != expected_sha and not (key == "red" and between(repo, base, sha, head)):
                 errors.append(f"{label}: SHA не совпадает с требуемым {expected_sha}; повтори старую команду `{run.get('command', '')}` с --reset, если она была ошибочной")
     manifest = workspace / "test-manifest.json"
     tests = workspace / "tests"
@@ -312,12 +331,25 @@ def luhn_or_placeholder(value):
     return "environ" in normalized or "getenv" in normalized
 
 
+def has_secret(line, path):
+    """Рядом с именем стоит само значение. Одно слово password или token в коде — не находка: к ложным тревогам привыкают и пропускают настоящую."""
+    for name, _, value in SECRET_LITERAL.findall(line):
+        # «wrong-token», «password» — слова, а не значение; «password123» — уже значение.
+        word = name.lower() in value.lower() and not re.search(r"\d", value)
+        if len(value) > 3 and re.search(r"[A-Za-z0-9]", value) and not word and not luhn_or_placeholder(value):
+            return True
+    name = str(path).rsplit("/", 1)[-1].lower()
+    if Path(name).suffix in SOURCE_SUFFIXES:
+        return False
+    settings = name.startswith(".env") or name.endswith(".env")
+    return any(not luhn_or_placeholder(value) and (settings or re.search(r"[A-Za-z0-9]", value) and not EXPRESSION.match(value)) for _, value in SECRET_ASSIGNMENT.findall(line))
+
+
 def sensitive_matches(text, path="<text>", allowed_email=None):
     findings = []
     for line_number, line in enumerate(text.splitlines(), 1):
-        for match in SECRET_ASSIGNMENT.finditer(line):
-            if not luhn_or_placeholder(match.group(2)):
-                findings.append(f"{path}:{line_number}:секрет")
+        if has_secret(line, path):
+            findings.append(f"{path}:{line_number}:секрет")
         for match in URI_SECRET.finditer(line):
             if not luhn_or_placeholder(match.group(2)):
                 findings.append(f"{path}:{line_number}:пароль в адресе")
@@ -430,8 +462,11 @@ def check_sensitive(workspace, repo=None, base=None, history=False, include_work
                 findings.extend(sensitive_matches(text, path.name if path == workspace else str(path.relative_to(workspace)), allowed_email))
     if repo and base:
         diff = subprocess.run(["git", "-C", str(repo), "diff", "--unified=0", f"{base}...HEAD"], capture_output=True, encoding="utf-8", errors="replace", check=True).stdout
-        added = "\n".join(line[1:] for line in diff.splitlines() if line.startswith("+") and not line.startswith("+++"))
-        findings.extend(sensitive_matches(added, "diff"))
+        # По файлам: в .env значение стоит без кавычек, в коде без кавычек стоит выражение.
+        for part in re.split(r"(?m)^diff --git ", diff)[1:]:
+            name = re.search(r"(?m)^\+\+\+ (?:b/)?(.+?)\t?$", part)
+            added = "\n".join(line[1:] for line in part.splitlines() if line.startswith("+") and not line.startswith("+++"))
+            findings.extend(sensitive_matches(added, f"diff {name.group(1).strip(chr(34)) if name else ''}"))
     if repo and history:
         log = subprocess.run(["git", "-C", str(repo), "log", "-p", "--all"], capture_output=True, encoding="utf-8", errors="replace")
         if log.returncode != 0:
