@@ -8,6 +8,7 @@ from checks_core import AGREEMENT_FIELDS, SECTIONS, agreements, conflict_cards, 
 from events import ask_to_record, show as show_events
 from onboarding import begin, straight_to_task, show
 from owners import nobody_reviews
+from schema import check_schema, for_human, migrations
 from security import check_security
 from tracing import sync
 from tracking import add_tables, epic_of, find_row, is_epic, layers_report, new_card, next_mark, on_stage, one_line, row_title, set_row, small
@@ -181,13 +182,14 @@ def next_action(workspace, done, repo=None, base=None):
     if done == "after-a":
         return "Теперь можно писать тесты, потом код. После кода обязательно:\n" + command("next", workspace, "after-e", repo, base)
     if done == "after-e":
-        return "Дальше обязательно: ревью отдельной сессией по skills/review-and-accept/SKILL.md, отчёт с таблицей безопасности в review.md, затем:\n" + command("record-step", workspace, None, repo, base)
+        schema = " и таблицей «Код и схема базы»: в задаче есть миграция" if repo and base and migrations(repo, base) else ""
+        return f"Дальше обязательно: ревью отдельной сессией по skills/review-and-accept/SKILL.md, отчёт с таблицей безопасности{schema} в review.md, затем:\n" + command("record-step", workspace, None, repo, base)
     if done == "J":
         question = ask_to_record(workspace)
         return (f"Дальше обязательно: {question}\nПотом" if question else "Дальше обязательно:") + " оформи package.md и запусти:\n" + command("next", workspace, "package", repo, base)
     if done == "package":
         alone = "\nКод в проекте никто не смотрит, скажи и это: «Ваш код никто не смотрит, решение о слиянии только за вами»." if nobody_reviews(workspace) else ""
-        return f"Скажи человеку, что готово, что изменилось на карте проекта и что не проверено (текст — pipelines/change.md, шаг З).{alone}\nЗадачу можно отдавать разработчику. Перед слиянием или выкаткой обязательно:\n" + command("merge-gate", workspace, None, repo, base)
+        return f"Скажи человеку, что готово, что изменилось на карте проекта и что не проверено (текст — pipelines/change.md, шаг З).{alone}{for_human(workspace)}\nЗадачу можно отдавать разработчику. Перед слиянием или выкаткой обязательно:\n" + command("merge-gate", workspace, None, repo, base)
     return ""
 
 
@@ -260,7 +262,7 @@ def record_step(workspace, step_id, evidence, repo=None, base=None):
         match = re.search(r"\b[0-9a-f]{7,40}\b", first_line)
         if not match or not head.startswith(match.group(0)):
             raise ValueError("Первая строка ревью должна содержать коммит HEAD")
-        if errors := check_security(workspace, repo, base):
+        if errors := check_security(workspace, repo, base) + check_schema(workspace, repo, base):
             raise ValueError("отчёт ревью неполный.\n" + "\n".join(errors))
     steps_path = workspace / "steps.json"
     steps = json.loads(steps_path.read_text(encoding="utf-8"))

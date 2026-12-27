@@ -1126,6 +1126,7 @@ def run_checks(workspace, stage="package", repo=None, base=None, history=False, 
         raise ValueError("attempt должен быть 1, 2 или 3")
     from adr import check_adr, check_base
     from events import check_events
+    from schema import check_schema
     from security import check_security
     from tracing import check_trace
     from tracking import check_dive, check_levels, unanswered
@@ -1176,6 +1177,7 @@ def run_checks(workspace, stage="package", repo=None, base=None, history=False, 
         checks["adr"] = check_adr(workspace)
         checks["trace"] = check_trace(workspace, repo)
         checks["security"] = check_security(workspace, repo, base)
+        checks["schema"] = check_schema(workspace, repo, base)
     if stage in {"init", "package"}:
         checks["runbook"] = check_runbook(workspace)
     if stage == "init":
