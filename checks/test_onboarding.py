@@ -189,7 +189,7 @@ class OnboardingTest(unittest.TestCase):
         self.card(1, "противоречие", "срок отмены разный")
         self.card(2, "дыра", "тестов на отмену нет")
         row = ["Отмена", place, place, place, "К-1", place, "К-2"]
-        self.assertIn("противоречие К-1 человеку не показано", self.layers(row))
+        self.assertIn("противоречие «срок отмены разный» (К-1) человеку не показано", self.layers(row))
         self.assertNotIn("К-2", self.layers(row))
         self.assertIn("человеку не задан", self.layers(row, questions=[["К-1", "Час или полчаса?", "ждёт"]]))
         self.assertEqual("", self.layers(row, questions=[["К-1", "Час или полчаса?", "спросил, ждёт, 2026-12-26"]]))
@@ -201,6 +201,7 @@ class OnboardingTest(unittest.TestCase):
         self.assertIn(price("команда и процесс"), output)
         card = (self.project / "conflicts.md").read_text(encoding="utf-8")
         self.assertIn("## К-1. Пропущен этап подключения: команда и процесс", card)
+        self.assertIn("К-1 «Пропущен этап подключения: команда и процесс»", output)
         self.assertIn(f"Решение: записать, «потом», Саша, {date.today().isoformat()}", card)
 
     def test_skipped_look_does_not_need_commands(self):

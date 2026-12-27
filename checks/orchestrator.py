@@ -309,5 +309,5 @@ def summary(workspace):
     for owner, items in sorted(groups.items()):
         lines.append(f"{owner}:")
         for identifier, title, fields in items:
-            lines.append(f"- {identifier} {title} — {fields['Следующий шаг']}")
+            lines.append(f"- {title} ({identifier}) — {fields['Следующий шаг']}")
     return "\n".join(lines) if lines else "Открытых дыр нет"

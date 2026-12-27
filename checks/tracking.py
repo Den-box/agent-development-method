@@ -4,7 +4,7 @@ import shlex
 from datetime import date
 from pathlib import Path
 
-from checks_core import ABOUT, CARD_FIELDS, DOCUMENT_SECTIONS, LAYER_DOCUMENTS, QUESTION_IDS, SCALE_LAYERS, SECTIONS, SKILL_SECTIONS, card_value, conflict_cards, conflict_texts, impact_answers, layer_disabled, load_json, project_root, project_sections, section_mark, section_name, written
+from checks_core import ABOUT, CARD_FIELDS, DOCUMENT_SECTIONS, LAYER_DOCUMENTS, QUESTION_IDS, SCALE_LAYERS, SECTIONS, SKILL_SECTIONS, card_value, conflict_cards, conflict_texts, impact_answers, layer_disabled, load_json, project_root, project_sections, section_mark, section_name, with_titles, written
 
 DIVE, FOUND, LEVELS, EVENTS, PARTS = "Погружение", "Найденные решения", "Уровни", "События", "Части"
 LOOK, KIND, RUN, JUDGE, RESEARCH, TOGETHER = "Посмотрел проект", "Таск или эпик", "Проверил запуском", "Оценил решения", "Ресерч", "Все части вместе"
@@ -473,7 +473,7 @@ def unread(workspace, row):
     # Карточка с подключения говорит «документа нет», а не «чего не хватает этой задаче».
     task = Path(workspace).name
     about = [body for text in conflict_texts(workspace) for heading, body in conflict_cards(text) if heading.split(".")[0] in cards and task in body]
-    return "" if about else f"в карточке {', '.join(cards)} не сказано, чего не хватает этой задаче: допиши и назови {task}"
+    return "" if about else with_titles(workspace, f"в карточке {', '.join(cards)} не сказано, чего не хватает этой задаче: допиши и назови {task}")
 
 
 def layer_step(workspace, name):
@@ -493,7 +493,7 @@ def layers_report(workspace):
     rows = [row for row in read_table(Path(workspace) / "task.md", LEVELS) or [] if row[0] in SECTIONS[:5] and row[1] != UNTOUCHED]
     if not rows:
         return []
-    return ["По уровням, для сообщения человеку. Скажи прямо: проверена только часть, которую задевает задача, а не весь документ:"] + [f"- {row[0]} — {row[2]}" for row in rows]
+    return ["По уровням, для сообщения человеку. Скажи прямо: проверена только часть, которую задевает задача, а не весь документ:"] + [with_titles(workspace, f"- {row[0]} — {row[2]}") for row in rows]
 
 
 def not_transferred(workspace, name, text, where):

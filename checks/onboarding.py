@@ -8,7 +8,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "nfr" / "scripts"))
 
 from check_nfr import DATE, QUESTIONS, empty, tables
-from checks_core import AGREEMENT_FIELDS, ANY_DAY, CONTRACT, CONTRACT_KINDS, DOCUMENT_SECTIONS, LATER, RISK, RUNBOOK, SECTIONS, UNDO, WHEN, conflict_cards, conflict_texts, contract_kind, document_rows, document_status, load_json, project_root
+from checks_core import AGREEMENT_FIELDS, ANY_DAY, CONTRACT, CONTRACT_KINDS, DOCUMENT_SECTIONS, LATER, RISK, RUNBOOK, SECTIONS, UNDO, WHEN, conflict_cards, conflict_texts, contract_kind, document_rows, document_status, load_json, project_root, with_titles
 
 METHOD = Path(__file__).resolve().parents[1]
 INIT = METHOD / "pipelines" / "init.md"
@@ -339,7 +339,7 @@ def check_layers(workspace):
     errors += [f"вопрос «{row[1]}» человеку не задан: нет ответа с датой или «спросил, ждёт, ГГГГ-ММ-ДД»" for row in questions if not DATE.search(row[2])]
     shown = {number for row in questions for number in re.findall(r"К-\d+", row[0])}
     disputes = [number for number in dict.fromkeys(named) if re.search(r"(?mi)^Тип:\s*противоречие", cards.get(number, "")) and number not in shown]
-    return errors + [f"противоречие {number} человеку не показано: добавь его в «{ASKED}» и спроси" for number in disputes]
+    return errors + [with_titles(workspace, f"противоречие {number} человеку не показано: добавь его в «{ASKED}» и спроси") for number in disputes]
 
 
 def not_asked(project):
@@ -375,9 +375,9 @@ def skip(workspace, words, who, until, names=None):
     if "где хранить записи" in names:
         keep_here(workspace, words.strip(), who, today)
     if len(names) == 1:
-        return f"Этап «{names[0]}» пропущен, карточка К-{number} заведена. Скажи человеку одной фразой, чем это обойдётся: {price(names[0])}. Не уговаривай.\n\n{show(workspace)}"
+        return f"Этап «{names[0]}» пропущен и записан как открытый вопрос К-{number} «{title}». Скажи человеку одной фразой, чем это обойдётся: {price(names[0])}. Не уговаривай.\n\n{show(workspace)}"
     cost_lines = "\n".join(not_done(names))
-    return f"Пропущено: {', '.join(names)}. Карточка одна, К-{number}. Скажи человеку, чем это обойдётся, и не уговаривай:\n{cost_lines}\n\n{show(workspace)}"
+    return f"Пропущено: {', '.join(names)}. Записано одним открытым вопросом: К-{number} «{SKIPPED_MANY}». Скажи человеку, чем это обойдётся, и не уговаривай:\n{cost_lines}\n\n{show(workspace)}"
 
 
 def check_person(words, who, until):

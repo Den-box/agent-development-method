@@ -532,6 +532,12 @@ def conflict_texts(workspace):
     return result
 
 
+def with_titles(workspace, text):
+    """К-3 → «Тесты стирают базу» (К-3): модель повторяет человеку то, что видит, а голый номер ему ничего не говорит."""
+    titles = dict(heading.split(". ", 1) for body in conflict_texts(workspace) for heading, _ in conflict_cards(body))
+    return re.sub(r"(?<![\w(-])К-\d+(?!\w)", lambda found: f"«{titles[found.group()]}» ({found.group()})" if found.group() in titles else found.group(), text)
+
+
 # По этим полям карта проекта показывает то, что потом не исправить.
 RISK, UNDO, WHEN, ANY_DAY = "Чем грозит", "Можно вернуть", "Когда", "в любой день"
 SETTLED = ("разрешён", "принят как факт")
