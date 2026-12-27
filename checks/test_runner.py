@@ -22,11 +22,11 @@ def run_tests(repo, base_sha, tests, command, change_type="new"):
     if not tests.is_dir():
         raise ValueError("Каталог тестов не найден")
     with tempfile.TemporaryDirectory() as tmp:
-        subprocess.run(["git", "-C", str(repo), "worktree", "add", "--detach", tmp, base_sha], check=True, capture_output=True, text=True)
+        subprocess.run(["git", "-C", str(repo), "worktree", "add", "--detach", tmp, base_sha], check=True, capture_output=True, text=True, encoding="utf-8", errors="replace")
         destination = Path(tmp) / "acceptance_tests"
         shutil.copytree(tests, destination)
-        result = subprocess.run(command, cwd=tmp, shell=True, capture_output=True, text=True)
-        subprocess.run(["git", "-C", str(repo), "worktree", "remove", "--force", tmp], capture_output=True, text=True)
+        result = subprocess.run(command, cwd=tmp, shell=True, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        subprocess.run(["git", "-C", str(repo), "worktree", "remove", "--force", tmp], capture_output=True, text=True, encoding="utf-8", errors="replace")
     evidence = {
         "change_type": change_type,
         "red": [{

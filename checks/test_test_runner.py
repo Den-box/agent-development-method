@@ -1,6 +1,9 @@
+import os
 import subprocess
+import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from test_runner import run_tests
@@ -29,18 +32,34 @@ class TestRunnerTest(unittest.TestCase):
         self.temp.cleanup()
 
     def test_red_baseline_without_source_access(self):
-        evidence = run_tests(self.repo, self.base, self.tests, "python3 acceptance_tests/test_value.py")
+        evidence = run_tests(self.repo, self.base, self.tests, f'"{sys.executable}" acceptance_tests/test_value.py')
         run = evidence["red"][0]
         self.assertEqual(1, run["exit_code"])
         self.assertEqual("orchestrator", run["recorded_by"])
         self.assertNotIn(str(self.repo), run["output"])
+
+    def test_utf8_output_does_not_depend_on_system_locale(self):
+        (self.tests / "test_utf8.py").write_text(
+            "import sys\nsys.stdout.reconfigure(encoding='utf-8')\nprint('Проверка UTF-8: доля 33,34')\n",
+            encoding="utf-8",
+        )
+        with mock.patch.dict(os.environ, {"PYTHONUTF8": "0", "LC_ALL": "C", "LANG": "C"}):
+            evidence = run_tests(
+                self.repo,
+                self.base,
+                self.tests,
+                f'"{sys.executable}" acceptance_tests/test_utf8.py',
+            )
+        run = evidence["red"][0]
+        self.assertEqual(0, run["exit_code"])
+        self.assertIn("Проверка UTF-8: доля 33,34", run["output"])
 
     def test_green_after_change(self):
         (self.repo / "value.txt").write_text("2\n", encoding="utf-8")
         subprocess.run(["git", "add", "value.txt"], cwd=self.repo, check=True)
         subprocess.run(["git", "commit", "-qm", "Change value"], cwd=self.repo, check=True)
         head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.repo, text=True).strip()
-        evidence = run_tests(self.repo, head, self.tests, "python3 acceptance_tests/test_value.py")
+        evidence = run_tests(self.repo, head, self.tests, f'"{sys.executable}" acceptance_tests/test_value.py')
         self.assertEqual(0, evidence["red"][0]["exit_code"])
 
 
