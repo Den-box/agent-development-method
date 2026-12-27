@@ -127,6 +127,15 @@ class ChecksTest(unittest.TestCase):
         self.assertTrue(any("ИНН" in finding for finding in findings))
         self.assertTrue(any("СНИЛС" in finding for finding in findings))
 
+    def test_sensitive_ignores_git_sha(self):
+        # 12-значный фрагмент SHA раньше совпадал с шаблоном ИНН (ложное срабатывание).
+        sha = "e6d099142cafa3e6d739547125110c3ac761f861"
+        (self.workspace / "orchestration.json").write_text(
+            json.dumps({"commits": [sha]}), encoding="utf-8"
+        )
+        findings = check_sensitive(self.workspace)
+        self.assertFalse(any("ИНН" in finding for finding in findings), findings)
+
     def test_skip_and_junit(self):
         (self.workspace / "evidence.json").write_text(json.dumps({
             "change_type": "new",

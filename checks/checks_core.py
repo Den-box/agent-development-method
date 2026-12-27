@@ -15,10 +15,12 @@ AGENT_TERMS = re.compile(r"агент|методик|пакет|claude|gemini|co
 SECRET_ASSIGNMENT = re.compile(r"(?i)(password|passwd|token|secret|api[_-]?key|private[_-]?key)\s*[:=]\s*([^\s#]+)")
 EMAIL = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 PEM = re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----")
-PHONE = re.compile(r"(?<!\d)(?:\+7|8)[\s(]?\d{3}[)\s-]?\d{3}[\s-]?\d{2}[\s-]?\d{2}(?!\d)")
-CARD = re.compile(r"(?<!\d)(?:\d[ -]?){13,19}(?!\d)")
-INN = re.compile(r"(?<!\d)\d{10}(?!\d)|(?<!\d)\d{12}(?!\d)")
-SNILS = re.compile(r"(?<!\d)\d{3}[\s-]?\d{3}[\s-]?\d{3}[\s-]?\d{2}(?!\d)")
+# Числовые шаблоны не должны совпадать внутри hex-токенов (git SHA, md5 и т. п.):
+# иначе 10—12-значный фрагмент хеша ложно распознаётся как ИНН/СНИЛС/карта/телефон.
+PHONE = re.compile(r"(?<![0-9a-fA-F])(?:\+7|8)[\s(]?\d{3}[)\s-]?\d{3}[\s-]?\d{2}[\s-]?\d{2}(?![0-9a-fA-F])")
+CARD = re.compile(r"(?<![0-9a-fA-F])(?:\d[ -]?){13,19}(?![0-9a-fA-F])")
+INN = re.compile(r"(?<![0-9a-fA-F])(?:\d{10}|\d{12})(?![0-9a-fA-F])")
+SNILS = re.compile(r"(?<![0-9a-fA-F])\d{3}[\s-]?\d{3}[\s-]?\d{3}[\s-]?\d{2}(?![0-9a-fA-F])")
 QUESTION_IDS = [str(index) for index in range(1, 9)]
 STAGE_STEPS = {
     "after-a": ["0"],
