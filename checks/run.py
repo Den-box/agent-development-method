@@ -12,9 +12,10 @@ from onboarding import EVERY as ONBOARDING_STAGES, back, finish, set_pace, set_w
 from adr import begin_base
 from size import report
 from orchestrator import is_init, next_action, next_stage, project_map, record_holes, record_step, rules, start_task, stop_action
+from tracing import add as add_link, show as show_trace, show_of
 from tracking import agree, change_status, early_part, epic, in_work, judge, levels, mark, task_list
 
-CHECK_NAMES = ("request", "tests", "steps", "sensitive", "invisible", "agents", "conflicts", "impact", "worktree", "environment_init", "storage_init", "work_mode", "code_before_a", "review_head", "package_impact", "project_map", "card", "agreements", "quality", "stages", "base_decisions", "answers", "dive", "levels", "events", "adr", "security", "reviewer", "runbook", "essentials", "ask")
+CHECK_NAMES = ("request", "tests", "steps", "sensitive", "invisible", "agents", "conflicts", "impact", "worktree", "environment_init", "storage_init", "work_mode", "code_before_a", "review_head", "package_impact", "project_map", "card", "agreements", "quality", "stages", "base_decisions", "answers", "dive", "levels", "events", "adr", "trace", "security", "reviewer", "runbook", "essentials", "ask")
 
 # Флаги команды judge по порядку вопросов FACTS.
 JUDGE_FACTS = ("--elsewhere", "--access", "--refusal", "--tests", "--why")
@@ -99,6 +100,12 @@ def main():
     part.add_argument("--section", metavar="РАЗДЕЛ", help="один раздел подробно: «Тесты», «Выкатка» или номер")
     for name, about in (("questions", "все открытые вопросы"), ("quality", "все требования к качеству"), ("security", "все десять проверок"), ("stages", "что вышло на шагах подключения")):
         part.add_argument(f"--{name}", dest="view", action="store_const", const=name, help=about)
+    trace_parser = sub.add_parser("trace", help="что из чего взято: от цели до теста")
+    trace_parser.add_argument("workspace", type=Path)
+    trace_parser.add_argument("--of", metavar="ЧТО", help="зачем это нужно и что заденет правка: номер, тест, файл или коммит")
+    trace_parser.add_argument("--add", metavar="НОМЕР", help="добавить или поправить строку: ФТ-1, С-1, ADR-0001…")
+    for name, about in (("--what", "коротко, что это"), ("--from", "номера выше или «нет: почему»"), ("--where", "файл или ссылка, где записано")):
+        trace_parser.add_argument(name, help=about)
     holes = sub.add_parser("holes")
     holes.add_argument("workspace", type=Path)
     record = sub.add_parser("record-step")
@@ -141,6 +148,18 @@ def main():
                 print({"rules": rules, "tasks": task_list}[args.command](args.workspace))
             if args.command == "rules" and args.workspace.parent.name != "tasks":
                 print(in_work(args.workspace))
+            return 0
+        if args.command == "trace":
+            if not args.workspace.is_dir():
+                raise ValueError(f"нет папки проекта или задачи: {args.workspace}")
+            source = getattr(args, "from")
+            if not args.add and any(value is not None for value in (args.what, source, args.where)):
+                raise ValueError("--what, --from и --where нужны вместе с --add '<номер>'")
+            if args.add:
+                row = add_link(args.workspace, args.add, args.what, source, args.where)
+                print(f"Записано: {row['Что']} — {row['Коротко']}; откуда: {row['Откуда']}; где: {row['Где']}")
+            else:
+                print(show_of(args.workspace, args.of) if args.of else show_trace(args.workspace))
             return 0
         if args.command in {"mark", "judge", "levels", "epic"}:
             if args.command == "mark":

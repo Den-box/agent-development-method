@@ -1084,6 +1084,7 @@ def run_checks(workspace, stage="package", repo=None, base=None, history=False, 
     from adr import check_adr, check_base
     from events import check_events
     from security import check_security
+    from tracing import check_trace
     from tracking import check_dive, check_levels, unanswered
 
     workspace = Path(workspace)
@@ -1130,6 +1131,7 @@ def run_checks(workspace, stage="package", repo=None, base=None, history=False, 
         checks["review_head"] = check_review_current(workspace, repo)
         checks["package_impact"] = check_package_impact(workspace)
         checks["adr"] = check_adr(workspace)
+        checks["trace"] = check_trace(workspace, repo)
         checks["security"] = check_security(workspace, repo, base)
     if stage in {"init", "package"}:
         checks["runbook"] = check_runbook(workspace)

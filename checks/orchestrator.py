@@ -9,6 +9,7 @@ from events import ask_to_record, show as show_events
 from onboarding import begin, straight_to_task, show
 from owners import nobody_reviews
 from security import check_security
+from tracing import sync
 from tracking import add_tables, epic_of, find_row, is_epic, layers_report, new_card, next_mark, on_stage, one_line, row_title, set_row, small
 from view import show as show_view
 
@@ -202,6 +203,8 @@ def stop_action(workspace, stage, repo=None, base=None):
 
 def next_stage(workspace, stage, repo=None, base=None, skip=None, attempt=1, approved_by=None, approved_at=None, skip_reason=None, history=False, who="человек"):
     workspace = Path(workspace)
+    if stage == "package":
+        sync(workspace, repo, base)
     result = run_checks(workspace, stage, repo, base, history=history, skip=skip, attempt=attempt, approved_by=approved_by, approved_at=approved_at, skip_reason=skip_reason)
     # Список событий агент видит и при отказе: по нему он закрывает пустое.
     events = [show_events(workspace)] if stage == ASK and (workspace / "task.md").is_file() else []
