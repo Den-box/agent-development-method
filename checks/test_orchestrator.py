@@ -23,7 +23,7 @@ class OrchestratorTest(unittest.TestCase):
             "red": [{"command": "pytest", "exit_code": 1, "output": "missing", "recorded_by": "orchestrator"}],
         }), encoding="utf-8")
         (self.workspace / "mode.json").write_text(json.dumps({"mode": "closed", "work_mode": "пачкой", "mode_quote": "закрытый режим", "storage_quote": "можно хранить записи", "approved_by": "owner", "approved_at": "2026-12-16"}, ensure_ascii=False), encoding="utf-8")
-        (self.workspace / "environment.json").write_text(json.dumps({"commands": [{"name": "test", "command": "true", "expected_exit": 0}]}), encoding="utf-8")
+        (self.workspace / "environment.json").write_text(json.dumps({"commands": [{"name": "test", "command": "git --version", "expected_exit": 0}]}), encoding="utf-8")
         (self.workspace / "storage.json").write_text(json.dumps({"remote": str(Path(self.temp.name) / "repo")}), encoding="utf-8")
         (self.workspace / "impact.json").write_text(json.dumps({
             "answers": [{"question": str(index), "answer": "no", "evidence": "baseline.md"} for index in range(1, 9)],
