@@ -273,7 +273,7 @@ class DetailsTest(ViewTest):
             self.assertTrue(result.stdout.startswith("=" * WIDTH))
 
     def test_every_phrase_from_the_map_is_explained_to_the_agent(self):
-        text = (METHOD / "AGENTS.md").read_text(encoding="utf-8").split("## Карта проекта", 1)[1].split("\n## ", 1)[0]
+        text = (METHOD / "pipelines" / "map.md").read_text(encoding="utf-8")
         said = ["открытые вопросы", "качество", "безопасность", "задачи", "покажи раздел", "покажи карту", "покажи подключение", "оцени открытые вопросы", "проверь безопасность", DEEP_WORDS]
         for words in (*said, *(name for _, names, *_ in STEPS for name in names[:1])):
             self.assertIn(words, text)

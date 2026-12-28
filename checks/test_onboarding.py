@@ -48,7 +48,7 @@ class OnboardingTest(unittest.TestCase):
 
     def test_person_sees_five_steps(self):
         self.assertEqual({1, 2, 3, 4}, {number for number, _ in STAGES.values()})
-        start = (METHOD / "AGENTS.md").read_text(encoding="utf-8")
+        start = (METHOD / "pipelines" / "meet.md").read_text(encoding="utf-8")
         said = start.split("Пять коротких шагов:", 1)[1].split("Как идём?", 1)[0]
         self.assertEqual(STEPS, len(re.findall(r"(?m)^> \d\. \*\*", said)))
 
