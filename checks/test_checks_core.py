@@ -10,7 +10,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
 from check_test_tree import write_snapshot
-from checks_core import SCALE_LAYERS, check_agents, check_conflicts, check_impact, check_invisible, check_package_impact, check_project_map, check_request, check_sensitive, check_steps, check_storage_init, check_tests, run_checks
+from checks_core import SCALE_LAYERS, SECTIONS, check_agents, check_conflicts, check_impact, check_invisible, check_package_impact, check_project_map, check_request, check_sensitive, has_secret, check_steps, check_storage_init, check_tests, run_checks
 
 
 class ChecksTest(unittest.TestCase):
@@ -20,8 +20,8 @@ class ChecksTest(unittest.TestCase):
         self.workspace.mkdir()
         (self.workspace / "request.txt").write_text("Добавь поле комментария. Напиши тесты.", encoding="utf-8")
         (self.workspace / "requirements.json").write_text(json.dumps([
-            {"id": "T-1", "source": "Добавь поле комментария", "result": "Поле и миграция готовы"},
-            {"id": "T-2", "source": "Напиши тесты", "result": "Тесты добавлены"},
+            {"id": "T-1", "source": "Добавь поле комментария", "result": "Поле и миграция готовы", "trace": "нет: мелкая правка, правила не меняет"},
+            {"id": "T-2", "source": "Напиши тесты", "result": "Тесты добавлены", "trace": "нет: это сами тесты"},
         ], ensure_ascii=False), encoding="utf-8")
         (self.workspace / "package.md").write_text("T-1: поле готово. T-2: тесты зелёные.", encoding="utf-8")
         (self.workspace / "tests").mkdir()
@@ -72,6 +72,30 @@ class ChecksTest(unittest.TestCase):
     def test_red_and_manifest_pass(self):
         self.write_valid_evidence()
         self.assertEqual([], check_tests(self.workspace, self.repo, self.base))
+
+    def test_red_may_lie_on_an_empty_stub_but_not_on_the_solution(self):
+        def red(sha, output="assert None == 'отменён'"):
+            self.write_valid_evidence()
+            path = self.workspace / "evidence.json"
+            evidence = json.loads(path.read_text(encoding="utf-8"))
+            evidence["red"][0] |= {"sha": sha, "output": output}
+            path.write_text(json.dumps(evidence, ensure_ascii=False), encoding="utf-8")
+            return check_tests(self.workspace, self.repo, self.base)
+
+        def commit(text):
+            (self.repo / "cancel.py").write_text(text, encoding="utf-8")
+            subprocess.run(["git", "add", "cancel.py"], cwd=self.repo, check=True)
+            subprocess.run(["git", "commit", "-qm", "Cancel"], cwd=self.repo, check=True)
+            return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.repo, text=True).strip()
+
+        stub = commit("def cancel(order):\n    return None\n")
+        self.assertTrue(any("SHA не совпадает" in error for error in red(stub)), "на последнем коммите красного быть не может")
+        head = commit("def cancel(order):\n    return 'отменён'\n")
+        self.assertEqual([], red(stub))
+        self.assertTrue(any("SHA не совпадает" in error for error in red(head)))
+        error, = red(self.base, "ModuleNotFoundError: No module named 'cancel'")
+        self.assertIn("не засчитан", error)
+        self.assertIn("пустую заготовку", error)
 
     def test_missing_red_fails(self):
         (self.workspace / "evidence.json").write_text(json.dumps({"change_type": "new", "red": []}), encoding="utf-8")
@@ -198,6 +222,30 @@ class ChecksTest(unittest.TestCase):
             findings = check_sensitive(self.workspace, self.repo, self.base)
         self.assertTrue(any("diff" in finding for finding in findings))
 
+    def test_secret_is_a_name_with_a_value(self):
+        for path, line in (
+            ("a.py", 'password = "qwerty123"'), ("a.py", "token: str = 'abc123'"), ("a.py", 'client(password="qwerty")'), ("a.py", 'if password == "qwerty123":'), ("a.js", "const apiKey = `sk123456`"),
+            ("a.go", 'password := "qwerty1"'), ("a.rb", ':password => "qwerty1"'), ("a.py", 'password = SecretStr("qwerty123")'), ("n.json", '{"token": "abc123"}'),
+            (".env", "TOKEN=abc123"), (".env.prod", "DB_PASSWORD=string"), (".env", "PASSWORD=ab(c12"), ("c.yml", "POSTGRES_PASSWORD: postgres"), ("n.md", "password: qwerty123"), ("Makefile", "password=qwerty"),
+        ):
+            self.assertTrue(has_secret(line, path), (path, line))
+
+    def test_name_without_a_value_is_not_a_secret(self):
+        for path, line in (
+            ("a.py", "def _hash(token: str) -> str:"), ("a.py", "token = secrets.token_urlsafe(32)"), ("a.py", "order_id, token = _order(session, age=5)"), ("a.py", "def f(token=None):"),
+            ("a.py", 'password = os.environ["DB_PASSWORD"]'), ("a.py", "password=password"), ("a.py", 'headers={"X-Token": "wrong-token"}'), ("a.ts", "password: string;"), ("a.go", 'Password string `json:"password"`'),
+            ("a.html", '<input type="password" name="password">'), ("a.tf", "password = var.db_password"), ("n.md", "`token = secrets.token_urlsafe(32)`"), ("n.md", "token: str"), ("n.md", "issue_token: токен один раз"),
+            (".env", "TOKEN=${NAME}"), ("c.yml", "token: ${{ secrets.GH }}"), ("ru.json", '"password": "Пароль"'),
+        ):
+            self.assertFalse(has_secret(line, path), (path, line))
+
+    def test_diff_is_read_file_by_file(self):
+        (self.repo / "login.py").write_text("token = make_token(user)\n", encoding="utf-8")
+        (self.repo / ".env").write_text("TOKEN=abc123\n", encoding="utf-8")
+        subprocess.run(["git", "add", "."], cwd=self.repo, check=True)
+        subprocess.run(["git", "commit", "-qm", "Login"], cwd=self.repo, check=True)
+        self.assertEqual(["diff .env:1:секрет"], check_sensitive(self.workspace, self.repo, self.base, include_workspace=False))
+
     def test_sensitive_skips_venv_and_node_modules(self):
         venv = self.workspace / ".venv" / "pkg.py"
         venv.parent.mkdir(parents=True)
@@ -255,6 +303,12 @@ class ChecksTest(unittest.TestCase):
         self.assertFalse(any("dev@example.test" in finding for finding in findings))
         self.assertTrue(any("email" in finding for finding in findings))
 
+    def test_sensitive_does_not_read_phone_inside_git_sha(self):
+        (self.workspace / "sha.md").write_text("fa89161234567d4127eb7d114d0a1bb86944909751e3", encoding="utf-8")
+        self.assertFalse(any("телефон" in finding for finding in check_sensitive(self.workspace)))
+        (self.workspace / "phone.md").write_text("Звонить: 8 916 123-45-67, +79161234567.", encoding="utf-8")
+        self.assertTrue(any("phone.md" in finding and "телефон" in finding for finding in check_sensitive(self.workspace)))
+
     def test_conflicts_overdue_and_no_new_task_cards(self):
         self.assertEqual([], check_conflicts(self.workspace))
         (self.workspace / "conflicts.md").write_text(
@@ -262,6 +316,21 @@ class ChecksTest(unittest.TestCase):
             encoding="utf-8",
         )
         self.assertTrue(any("просрочена" in error for error in check_conflicts(self.workspace)))
+
+    def test_open_question_says_what_it_threatens(self):
+        card = "# Дыры\n\n## К-2. Чистка\nТип: дыра\nКритичность: production\nДата открытия: 2026-01-01\nВладелец: тест\nСледующий шаг: решить\nСрок: 2099-12-31\nСтатус: {status}\nРешение: ожидается\n{more}"
+        def errors(more, stage="init", status="открыт"):
+            (self.workspace / "conflicts.md").write_text(card.format(more=more, status=status), encoding="utf-8")
+            return check_conflicts(self.workspace, stage)
+        self.assertEqual(3, len(errors("")))
+        self.assertEqual([], errors("", "package"), "старые карточки идущую задачу не останавливают")
+        self.assertEqual([], errors("", status="разрешён"))
+        good = "Чем грозит: сотрёт лишнее\nМожно вернуть: нет\nКогда: 2099-01-05\n"
+        self.assertEqual([], errors(good))
+        self.assertEqual([], errors(good.replace("2099-01-05", "в любой день")))
+        for old, new in (("нет", "наверное"), ("2099-01-05", "скоро"), ("сотрёт лишнее", "<что случится>"), ("нет", "да / нет")):
+            with self.subTest(new=new):
+                self.assertEqual(1, len(errors(good.replace(old, new, 1))))
 
     def test_impact_doc_hole_and_scale_mapping(self):
         impact = json.loads((self.workspace / "impact.json").read_text(encoding="utf-8"))
@@ -288,10 +357,20 @@ class ChecksTest(unittest.TestCase):
         actual = {number: (doc.replace("`", "").strip(), skill.replace("`", "").strip()) for number, doc, skill in rows}
         self.assertEqual(SCALE_LAYERS, actual)
 
+    def test_needless_contract_disputes_with_task_that_changes_it(self):
+        agents = self.workspace / "AGENTS.md"
+        (self.workspace / "impact.json").write_text(json.dumps({"answers": [{"question": str(number), "answer": "yes" if number == 4 else "no", "evidence": "код"} for number in range(1, 9)]}), encoding="utf-8")
+        agents.write_text("| Контракт | нет | не нужен, сервер сам отдаёт страницы | — | — |\n", encoding="utf-8")
+        self.assertIn("Предмет появился", check_impact(self.workspace)[0])
+        agents.write_text("| Контракт | нет | отключён | — | — |\n", encoding="utf-8")
+        self.assertEqual([], check_impact(self.workspace))
+        agents.write_text("| design.md | нет | не нужен | — | — |\n", encoding="utf-8")
+        self.assertIn("design.md: у «не нужен» напиши через запятую, почему", check_project_map(self.workspace))
+
     def test_project_map_and_package_impact(self):
         documents = ("business-analysis.md", "vision.md", "product.md", "design.md", "spec.md", "Контракт", "architecture.md")
         rows = "\n".join(f"| {name} | источник | создан | проверено | подтверждено |" for name in documents)
-        stages = "\n".join(f"| {number}. Этап | правило | роль | результат | есть |" for number in range(1, 12))
+        stages = "\n".join(f"| {number}. {name} | правило | роль | результат | есть |" for number, name in enumerate(SECTIONS, 1))
         (self.workspace / "AGENTS.md").write_text(f"{rows}\n{stages}\n", encoding="utf-8")
         self.assertEqual([], check_project_map(self.workspace))
         impact = json.loads((self.workspace / "impact.json").read_text(encoding="utf-8"))

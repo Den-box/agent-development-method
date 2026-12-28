@@ -7,6 +7,12 @@ import unittest
 from pathlib import Path
 
 METHOD = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(METHOD / "checks"))
+sys.path.insert(0, str(METHOD / "scripts"))
+
+from card_fixture import filled_card, pass_ask
+from checks_core import SECTIONS
+
 SECRET = "fakevalue123"
 LAYERS = ("business-analysis.md", "vision.md", "product.md", "design.md", "spec.md", "Контракт", "architecture.md")
 
@@ -25,9 +31,13 @@ class ReviewTest(unittest.TestCase):
         self.base = self.commit("main.py", "x = 1\n")
         self.project = self.root / "projects" / "demo"
         self.task = self.project / "tasks" / "T-1"
-        self.checks("start", self.task)
+        connected = self.project / "tasks" / "init" / "runs" / "init.json"
+        connected.parent.mkdir(parents=True)
+        connected.write_text(json.dumps({"passed": True}), encoding="utf-8")
+        self.checks("start", self.task, "--title", "Икс", "--request", "Сделай икс равным двум.")
         (self.project / "conflicts.md").write_text("# Дыры\n", encoding="utf-8")
-        (self.task / "request.txt").write_text("Сделай икс равным двум.", encoding="utf-8")
+        (self.task / "task.md").write_text(filled_card(**{"Готово, когда": "x равен 2"}), encoding="utf-8")
+        pass_ask(self.task)
         self.write("requirements.json", [{"id": "T-1", "source": "Сделай икс равным двум", "criterion": "x равен 2", "result": "сделано"}])
         self.write("mode.json", {"mode": "closed", "work_mode": "пачкой", "agent_terms": ["агент"]})
         self.impact()
@@ -159,7 +169,7 @@ class ReviewTest(unittest.TestCase):
     # 8
     def test_project_map_reads_file_column_and_card_text(self):
         rows = "\n".join(f"| {name} | источник | {'дыра' if name == 'product.md' else 'создан'} | да | да |" for name in LAYERS)
-        stages = "\n".join(f"| {n}. Этап | да | кто | как | есть |" for n in range(1, 12))
+        stages = "\n".join(f"| {n}. {name} | да | кто | как | {'открытый вопрос' if n == 2 else 'есть'} |" for n, name in enumerate(SECTIONS, 1))
         (self.project / "AGENTS.md").write_text(
             f"| Репозиторий | Путь | Назначение |\n|---|---|---|\n| api | /x | контракт и бэкенд |\n\n{rows}\n\n{stages}\n", encoding="utf-8")
         (self.project / "conflicts.md").write_text("# Дыры\n\n" + card(title="Нет ролей и сценариев", step="создать product.md"), encoding="utf-8")

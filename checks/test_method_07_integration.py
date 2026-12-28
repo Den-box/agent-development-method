@@ -1,8 +1,14 @@
 import json
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+
+from card_fixture import filled_card, pass_ask, review_text
 
 
 class Method07IntegrationTest(unittest.TestCase):
@@ -36,11 +42,15 @@ class Method07IntegrationTest(unittest.TestCase):
         return self.run_method("checks/run.py", *args, **kwargs)
 
     def prepare(self):
-        self.run_checks("start", self.workspace)
-        (self.workspace / "request.txt").write_text("Добавь поле. Напиши тесты.", encoding="utf-8")
+        connected = self.workspace.parent / "init" / "runs" / "init.json"
+        connected.parent.mkdir(parents=True)
+        connected.write_text(json.dumps({"passed": True}), encoding="utf-8")
+        self.run_checks("start", self.workspace, "--title", "Поле", "--request", "Добавь поле. Напиши тесты.")
+        (self.workspace / "task.md").write_text(filled_card(**{"Готово, когда": "поле сохраняется"}), encoding="utf-8")
+        pass_ask(self.workspace)
         (self.workspace / "requirements.json").write_text(json.dumps([
-            {"id": "T-1", "source": "Добавь поле", "criterion": "Поле сохраняется", "result": "Поле добавлено"},
-            {"id": "T-2", "source": "Напиши тесты", "criterion": "Тесты покрывают поле", "result": "Тесты добавлены"},
+            {"id": "T-1", "source": "Добавь поле", "criterion": "Поле сохраняется", "result": "Поле добавлено", "trace": "ФТ-1", "test": "acceptance_tests/test_main.py::test_code"},
+            {"id": "T-2", "source": "Напиши тесты", "criterion": "Тесты покрывают поле", "result": "Тесты добавлены", "trace": "нет: это сами тесты"},
         ], ensure_ascii=False), encoding="utf-8")
         (self.workspace / "package.md").write_text("T-1: поле добавлено. T-2: тесты добавлены.", encoding="utf-8")
         (self.workspace / "mode.json").write_text(json.dumps({
@@ -53,6 +63,12 @@ class Method07IntegrationTest(unittest.TestCase):
             "files": ["main.py"],
         }, ensure_ascii=False), encoding="utf-8")
         (self.workspace / "storage.json").write_text(json.dumps({"remote": "", "decision": "разрешаю локально", "approved_by": "owner", "approved_at": "2026-12-23"}, ensure_ascii=False), encoding="utf-8")
+        project = self.workspace.parent.parent
+        (project / "vision.md").write_text("Ц-1 (решение) Не терять слова клиента\n", encoding="utf-8")
+        (project / "product.md").write_text("### С-1. Клиент оставляет комментарий\n", encoding="utf-8")
+        (project / "spec.md").write_text("### ФТ-1. Поле комментария\n", encoding="utf-8")
+        for name, what, above in (("Ц-1", "Не терять слова клиента", ()), ("С-1", "Клиент оставляет комментарий", ("--from", "Ц-1")), ("ФТ-1", "Поле комментария", ("--from", "С-1"))):
+            self.run_checks("trace", self.workspace, "--add", name, "--what", what, *above)
         self.run_checks("holes", self.workspace)
         self.run_checks("next", self.workspace, "--stage", "after-a", "--repo", self.repo, "--base", self.base)
 
@@ -64,7 +80,7 @@ class Method07IntegrationTest(unittest.TestCase):
 
     def add_acceptance_test(self):
         (self.workspace / "tests" / "test_main.py").write_text(
-            "from pathlib import Path\ntext = Path('main.py').read_text()\nassert 'code' in text\n",
+            "from pathlib import Path\n\ndef test_code():\n    assert 'code' in Path('main.py').read_text()\n\ntest_code()\n",
             encoding="utf-8",
         )
         self.run_method("scripts/check_test_tree.py", "snapshot", self.workspace / "tests", self.workspace / "test-manifest.json")
@@ -79,7 +95,7 @@ class Method07IntegrationTest(unittest.TestCase):
 
     def review(self):
         review = self.workspace / "review.md"
-        review.write_text(f"{self.head()} — независимая проверка", encoding="utf-8")
+        review.write_text(review_text(self.head()), encoding="utf-8")
         self.run_checks("record-step", self.workspace, "J", review, "--repo", self.repo, "--base", self.base)
 
     def complete(self):
@@ -93,6 +109,9 @@ class Method07IntegrationTest(unittest.TestCase):
         self.review()
         self.run_checks("next", self.workspace, "--stage", "package", "--repo", self.repo, "--base", self.base)
         self.run_checks("merge-gate", self.workspace, "--repo", self.repo, "--base", self.base)
+        chain = self.run_checks("trace", self.workspace, "--of", "main.py")
+        for part in ("Не терять слова клиента", "Клиент оставляет комментарий", "Поле комментария", self.head()[:8]):
+            self.assertIn(part, chain.stdout)
 
     def test_documented_path_and_negative_cases(self):
         self.complete()
